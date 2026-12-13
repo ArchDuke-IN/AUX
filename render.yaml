@@ -3,7 +3,7 @@ services:
   - type: web
     name: aux-api
     runtime: docker
-    plan: starter
+    plan: free
     healthCheckPath: /healthz
     envVars:
       - key: APP_ENV
@@ -48,12 +48,12 @@ services:
 
   - type: redis
     name: aux-redis
-    plan: starter
+    plan: free
     maxmemoryPolicy: allkeys-lru
     ipAllowList: []
 
 databases:
   - name: aux-postgres
-    plan: starter
+    plan: free
     databaseName: aux
     user: aux
