@@ -1,0 +1,158 @@
+"""FastAPI application entrypoint for AUX."""
+
+from contextlib import asynccontextmanager
+import logging
+import uuid
+
+from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from redis.asyncio import from_url as redis_from_url
+
+from app.adapters.search import SearchAdapter, SpotifySearchAdapter, StubSearchAdapter
+from app.api.auth import router as auth_router
+from app.api.health import router as health_router
+from app.api.internal import router as internal_router
+from app.api.rooms import router as rooms_router
+from app.api.search import router as search_router
+from app.infra.config import Settings, get_settings
+from app.infra.logging import configure_logging, correlation_id_var
+from app.infra.rate_limiter import RateLimiter
+from app.infra.redis_coord import RedisCoordinator
+from app.infra.telemetry import configure_telemetry
+from app.persistence.db import create_engine_and_sessionmaker
+from app.persistence.repository import RoomRepository
+from app.realtime.gateway import RoomManager, ws_router
+from app.services.auth_service import AuthService
+from app.services.lifecycle_jobs import LifecycleJobRunner
+
+logger = logging.getLogger(__name__)
+
+
+def _build_search_adapter(settings: Settings) -> SearchAdapter:
+    if settings.music_provider == "spotify":
+        return SpotifySearchAdapter(
+            client_id=settings.spotify_client_id,
+            client_secret=settings.spotify_client_secret,
+            market=settings.spotify_market,
+        )
+    return StubSearchAdapter()
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    redis_client_override=None,
+    search_adapter_override: SearchAdapter | None = None,
+    enable_lifecycle_jobs: bool = True,
+) -> FastAPI:
+    cfg = settings or get_settings()
+    configure_logging(cfg.log_level)
+    configure_telemetry()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        engine, session_factory = create_engine_and_sessionmaker(cfg.database_url)
+        repo = RoomRepository(session_factory)
+
+        if redis_client_override is not None:
+            redis_client = redis_client_override
+        else:
+            redis_client = redis_from_url(cfg.redis_url, decode_responses=False)
+
+        coord = RedisCoordinator(
+            redis_client=redis_client,
+            instance_id=cfg.instance_id,
+            lease_ttl_s=cfg.room_lease_ttl_seconds,
+        )
+        rate_limiter = RateLimiter(redis_client=redis_client)
+        auth_service = AuthService(cfg)
+        room_manager = RoomManager(
+            repo=repo,
+            coord=coord,
+            rate_limiter=rate_limiter,
+            inactivity_pause_s=cfg.inactivity_pause_seconds,
+            presence_grace_s=cfg.presence_offline_grace_seconds,
+        )
+        search_adapter = search_adapter_override or _build_search_adapter(cfg)
+
+        app.state.settings = cfg
+        app.state.db_engine = engine
+        app.state.session_factory = session_factory
+        app.state.repo = repo
+        app.state.redis_client = redis_client
+        app.state.coord = coord
+        app.state.rate_limiter = rate_limiter
+        app.state.auth_service = auth_service
+        app.state.room_manager = room_manager
+        app.state.search_adapter = search_adapter
+
+        jobs = LifecycleJobRunner(
+            repo=repo,
+            room_manager=room_manager,
+            room_expiry_seconds=cfg.room_expiry_seconds,
+            command_log_retention_days=cfg.command_log_retention_days,
+            ip_retention_days=cfg.ip_retention_days,
+        )
+        app.state.lifecycle_jobs = jobs
+        if enable_lifecycle_jobs:
+            jobs.start()
+
+        try:
+            yield
+        finally:
+            await jobs.stop()
+            await room_manager.stop_all()
+            if redis_client_override is None and redis_client is not None:
+                await redis_client.aclose()
+            await engine.dispose()
+
+    app = FastAPI(
+        title="AUX — Real-Time Shared Listening Room API",
+        version="1.0.0",
+        lifespan=lifespan,
+    )
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[cfg.frontend_url],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    @app.middleware("http")
+    async def correlation_and_security_headers(request: Request, call_next) -> Response:
+        cid = request.headers.get("x-correlation-id") or str(uuid.uuid4())
+        tok = correlation_id_var.set(cid)
+        try:
+            response: Response = await call_next(request)
+        finally:
+            correlation_id_var.reset(tok)
+
+        # SEC-07, SEC-08: Security headers on all HTTP responses
+        response.headers["X-Correlation-ID"] = cid
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' https: data:; "
+            "connect-src 'self' wss: https:; frame-ancestors 'none'"
+        )
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        response.headers["Strict-Transport-Security"] = (
+            "max-age=15552000; includeSubDomains"  # >= 6 months (180 days)
+        )
+        return response
+
+    app.include_router(health_router)
+    app.include_router(auth_router)
+    app.include_router(rooms_router)
+    app.include_router(search_router)
+    app.include_router(internal_router)
+    app.include_router(ws_router)
+
+    FastAPIInstrumentor.instrument_app(app)
+    return app
+
+
+app = create_app()
