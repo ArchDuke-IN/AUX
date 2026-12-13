@@ -48,7 +48,6 @@ export class HtmlAudioPlaybackAdapter {
   constructor() {
     this.audio = new Audio();
     this.audio.preload = 'auto';
-    this.audio.crossOrigin = 'anonymous';
   }
 
   async syncToState(
@@ -79,13 +78,15 @@ export class HtmlAudioPlaybackAdapter {
 
     if (playback.state === 'playing') {
       // FR-SYNC-04: Seek if |diff| > 150ms, otherwise nudge playbackRate +/-2%
-      if (Math.abs(diffMs) > 150) {
-        this.audio.currentTime = expectedMs / 1000;
-        this.audio.playbackRate = playback.playback_rate;
-      } else if (Math.abs(diffMs) > 35) {
-        this.audio.playbackRate = diffMs > 0 ? 0.98 : 1.02;
-      } else {
-        this.audio.playbackRate = playback.playback_rate;
+      if (this.audio.readyState >= 1) {
+        if (Math.abs(diffMs) > 150) {
+          this.audio.currentTime = expectedMs / 1000;
+          this.audio.playbackRate = playback.playback_rate;
+        } else if (Math.abs(diffMs) > 35) {
+          this.audio.playbackRate = diffMs > 0 ? 0.98 : 1.02;
+        } else {
+          this.audio.playbackRate = playback.playback_rate;
+        }
       }
 
       if (this.audio.paused) {
