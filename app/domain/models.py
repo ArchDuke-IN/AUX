@@ -124,3 +124,56 @@ class RoomState:
     queue: list[QueueItemState] = field(default_factory=list)
     skip_voters: set[str] = field(default_factory=set)
     ended_at_ms: int | None = None
+
+    def clone(self) -> "RoomState":
+        """Fast structural copy for rollback safety without copy.deepcopy overhead."""
+        return RoomState(
+            room_id=self.room_id,
+            name=self.name,
+            host_user_id=self.host_user_id,
+            room_version=self.room_version,
+            status=self.status,
+            add_mode=self.add_mode,
+            skip_threshold=self.skip_threshold,
+            hide_threshold=self.hide_threshold,
+            max_queue_size=self.max_queue_size,
+            playback=PlaybackSnapshot(
+                track_id=self.playback.track_id,
+                state=self.playback.state,
+                position_at_anchor_ms=self.playback.position_at_anchor_ms,
+                anchor_server_time_ms=self.playback.anchor_server_time_ms,
+                playback_rate=self.playback.playback_rate,
+            ),
+            participants={
+                pid: ParticipantState(
+                    participant_id=p.participant_id,
+                    display_name=p.display_name,
+                    role=p.role,
+                    joined_at_ms=p.joined_at_ms,
+                    is_approved=p.is_approved,
+                    is_connected=p.is_connected,
+                    last_seen_ms=p.last_seen_ms,
+                    user_id=p.user_id,
+                )
+                for pid, p in self.participants.items()
+            },
+            queue=[
+                QueueItemState(
+                    track_id=q.track_id,
+                    source=q.source,
+                    provider_track_id=q.provider_track_id,
+                    title=q.title,
+                    artist=q.artist,
+                    duration_ms=q.duration_ms,
+                    artwork_url=q.artwork_url,
+                    added_by_id=q.added_by_id,
+                    added_by_name=q.added_by_name,
+                    created_at_ms=q.created_at_ms,
+                    status=q.status,
+                    votes=dict(q.votes),
+                )
+                for q in self.queue
+            ],
+            skip_voters=set(self.skip_voters),
+            ended_at_ms=self.ended_at_ms,
+        )

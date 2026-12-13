@@ -156,7 +156,7 @@ class RoomManager:
         finally:
             try:
                 await pubsub.unsubscribe(channel)
-                await pubsub.close()
+                await pubsub.aclose()
             except Exception:
                 pass
 
@@ -253,11 +253,10 @@ async def room_websocket(websocket: WebSocket, room_id: str) -> None:
         room_id=room_id,
         is_host=(p_state.role.value == "host"),
     )
+    # FR-RT-02: Send full snapshot before registering socket or broadcasting any delta
+    await websocket.send_json(actor.build_snapshot_envelope(participant_id))
     await room_manager.register_socket(conn)
     await actor.mark_connected(participant_id, True)
-
-    # FR-RT-02: Send full snapshot before any delta
-    await websocket.send_json(actor.build_snapshot_envelope(participant_id))
 
     client_ip = websocket.client.host if websocket.client else None
     tracer = get_tracer()

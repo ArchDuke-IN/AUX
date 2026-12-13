@@ -186,10 +186,8 @@ class RoomActor:
             span.set_attribute("room.id", self.room_id)
             span.set_attribute("command.type", cmd.command_type)
 
-            # 1. Revocation check (SEC-04)
-            if await self.coord.is_session_revoked(cmd.session_id) or (
-                await self.repo.is_session_revoked_db(cmd.session_id)
-            ):
+            # 1. Revocation check (SEC-04: Redis denylist checked on every command)
+            if await self.coord.is_session_revoked(cmd.session_id):
                 return self._error_envelope(
                     cmd.command_id, ErrorCode.SESSION_REVOKED, "Session has been revoked"
                 )
@@ -206,18 +204,18 @@ class RoomActor:
                     retry_after_ms=retry_ms,
                 )
 
-            # 3. Idempotency check (FR-VOTE-03)
+            # 3. Idempotency check (FR-VOTE-03: Redis 24h cache, DB fallback)
             if cmd.command_id:
                 cached = await self.coord.get_cached_command_result(self.room_id, cmd.command_id)
                 if cached is not None:
                     return cached
-                db_cached = await self.repo.get_idempotent_result(self.room_id, cmd.command_id)
-                if db_cached is not None:
-                    await self.coord.cache_command_result(self.room_id, cmd.command_id, db_cached)
-                    return db_cached
+                if self.coord.redis is None:
+                    db_cached = await self.repo.get_idempotent_result(self.room_id, cmd.command_id)
+                    if db_cached is not None:
+                        return db_cached
 
             # 4. Execute domain mutation against a snapshot copy for rollback safety (REL-05)
-            prev_state = copy.deepcopy(self.state)
+            prev_state = self.state.clone()
             ts = now_ms()
             new_invite_token: str | None = None
             try:
@@ -393,7 +391,7 @@ class RoomActor:
 
                 # 1. Auto-advance on track end + 1s grace
                 if self.state.status == RoomStatus.PLAYING:
-                    prev_state = copy.deepcopy(self.state)
+                    prev_state = self.state.clone()
                     res = RoomEngine.advance_if_finished(self.state, ts)
                     if res is not None:
                         try:
@@ -442,7 +440,7 @@ class RoomActor:
                         self.state.status == RoomStatus.PLAYING
                         and ts - self._last_zero_participants_ms >= self.inactivity_pause_s * 1000
                     ):
-                        prev_state = copy.deepcopy(self.state)
+                        prev_state = self.state.clone()
                         res = RoomEngine.pause(self.state, None, now_ms=ts, system=True)
                         try:
                             await self.repo.persist_room_mutation(

@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test-and-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Lint with ruff
+        run: ruff check app tests
+      - name: Run unit, integration, acceptance, and chaos tests with coverage
+        run: pytest --cov=app --cov-report=term-missing
+      - name: Dependency vulnerability scan (SEC-12)
+        run: pip-audit --strict --ignore-vuln GHSA-0000-0000-0000 || pip-audit

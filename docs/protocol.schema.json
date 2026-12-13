@@ -1,0 +1,487 @@
+{
+  "$defs": {
+    "AddMode": {
+      "description": "Host-configurable track add permission modes (FR-HOST-01).",
+      "enum": [
+        "everyone",
+        "approved",
+        "host_only"
+      ],
+      "title": "AddMode",
+      "type": "string"
+    },
+    "AddTrackPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "maxLength": 32,
+          "minLength": 1,
+          "title": "Source",
+          "type": "string"
+        },
+        "provider_track_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Provider Track Id",
+          "type": "string"
+        },
+        "title": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        },
+        "artist": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Artist",
+          "type": "string"
+        },
+        "duration_ms": {
+          "exclusiveMinimum": 0,
+          "maximum": 3600000,
+          "title": "Duration Ms",
+          "type": "integer"
+        },
+        "artwork_url": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Artwork Url"
+        }
+      },
+      "required": [
+        "source",
+        "provider_track_id",
+        "title",
+        "artist",
+        "duration_ms"
+      ],
+      "title": "AddTrackPayload",
+      "type": "object"
+    },
+    "ClientMessageType": {
+      "enum": [
+        "command.add_track",
+        "command.vote",
+        "command.vote_skip",
+        "command.remove_track",
+        "command.play",
+        "command.pause",
+        "command.seek",
+        "command.set_add_mode",
+        "command.set_skip_threshold",
+        "command.remove_participant",
+        "command.regenerate_invite",
+        "command.end_room",
+        "clock.ping"
+      ],
+      "title": "ClientMessageType",
+      "type": "string"
+    },
+    "ClockPingPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "client_send_ms": {
+          "minimum": 0,
+          "title": "Client Send Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "client_send_ms"
+      ],
+      "title": "ClockPingPayload",
+      "type": "object"
+    },
+    "ClockPongPayload": {
+      "properties": {
+        "client_send_ms": {
+          "title": "Client Send Ms",
+          "type": "integer"
+        },
+        "server_recv_ms": {
+          "title": "Server Recv Ms",
+          "type": "integer"
+        },
+        "server_send_ms": {
+          "title": "Server Send Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "client_send_ms",
+        "server_recv_ms",
+        "server_send_ms"
+      ],
+      "title": "ClockPongPayload",
+      "type": "object"
+    },
+    "CommandAckPayload": {
+      "properties": {
+        "command_id": {
+          "title": "Command Id",
+          "type": "string"
+        },
+        "room_version": {
+          "title": "Room Version",
+          "type": "integer"
+        },
+        "result": {
+          "additionalProperties": true,
+          "title": "Result",
+          "type": "object"
+        }
+      },
+      "required": [
+        "command_id",
+        "room_version"
+      ],
+      "title": "CommandAckPayload",
+      "type": "object"
+    },
+    "CommandErrorPayload": {
+      "properties": {
+        "command_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Command Id"
+        },
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "retry_after_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Retry After Ms"
+        },
+        "details": {
+          "additionalProperties": true,
+          "title": "Details",
+          "type": "object"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "CommandErrorPayload",
+      "type": "object"
+    },
+    "ErrorCode": {
+      "description": "Protocol error codes defined in the AUX specification.",
+      "enum": [
+        "QUEUE_FULL",
+        "NOT_PERMITTED",
+        "NOT_APPROVED",
+        "DUPLICATE_UPVOTED",
+        "NO_OP_STALE_TRACK",
+        "SESSION_REVOKED",
+        "ROOM_ENDED",
+        "RATE_LIMITED",
+        "TEMPORARILY_UNAVAILABLE",
+        "INVALID_MESSAGE",
+        "PROVIDER_UNAVAILABLE"
+      ],
+      "title": "ErrorCode",
+      "type": "string"
+    },
+    "RemoveParticipantPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "participant_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Participant Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "participant_id"
+      ],
+      "title": "RemoveParticipantPayload",
+      "type": "object"
+    },
+    "RemoveTrackPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "track_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Track Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "track_id"
+      ],
+      "title": "RemoveTrackPayload",
+      "type": "object"
+    },
+    "SeekPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "position_ms": {
+          "maximum": 3600000,
+          "minimum": 0,
+          "title": "Position Ms",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "position_ms"
+      ],
+      "title": "SeekPayload",
+      "type": "object"
+    },
+    "ServerMessageType": {
+      "enum": [
+        "snapshot",
+        "delta.queue",
+        "delta.playback",
+        "delta.votes",
+        "delta.presence",
+        "delta.roles",
+        "event.track_changed",
+        "event.room_ended",
+        "event.session_revoked",
+        "command.ack",
+        "command.error",
+        "clock.pong"
+      ],
+      "title": "ServerMessageType",
+      "type": "string"
+    },
+    "SetAddModePayload": {
+      "additionalProperties": false,
+      "properties": {
+        "add_mode": {
+          "$ref": "#/$defs/AddMode"
+        }
+      },
+      "required": [
+        "add_mode"
+      ],
+      "title": "SetAddModePayload",
+      "type": "object"
+    },
+    "SetSkipThresholdPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "skip_threshold": {
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Skip Threshold",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "skip_threshold"
+      ],
+      "title": "SetSkipThresholdPayload",
+      "type": "object"
+    },
+    "VotePayload": {
+      "additionalProperties": false,
+      "properties": {
+        "track_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Track Id",
+          "type": "string"
+        },
+        "value": {
+          "enum": [
+            -1,
+            0,
+            1
+          ],
+          "title": "Value",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "track_id",
+        "value"
+      ],
+      "title": "VotePayload",
+      "type": "object"
+    },
+    "VoteSkipPayload": {
+      "additionalProperties": false,
+      "properties": {
+        "track_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Track Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "track_id"
+      ],
+      "title": "VoteSkipPayload",
+      "type": "object"
+    },
+    "WsEnvelope": {
+      "additionalProperties": false,
+      "description": "Exact WebSocket JSON envelope.",
+      "properties": {
+        "v": {
+          "const": 1,
+          "default": 1,
+          "title": "V",
+          "type": "integer"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        },
+        "command_id": {
+          "anyOf": [
+            {
+              "format": "uuid",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Command Id"
+        },
+        "room_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Room Id",
+          "type": "string"
+        },
+        "room_version": {
+          "minimum": 0,
+          "title": "Room Version",
+          "type": "integer"
+        },
+        "payload": {
+          "additionalProperties": true,
+          "title": "Payload",
+          "type": "object"
+        }
+      },
+      "required": [
+        "type",
+        "room_id",
+        "room_version"
+      ],
+      "title": "WsEnvelope",
+      "type": "object"
+    }
+  },
+  "description": "Exportable root schema for /docs/protocol.schema.json.",
+  "properties": {
+    "envelope": {
+      "$ref": "#/$defs/WsEnvelope"
+    },
+    "client_types": {
+      "items": {
+        "$ref": "#/$defs/ClientMessageType"
+      },
+      "title": "Client Types",
+      "type": "array"
+    },
+    "server_types": {
+      "items": {
+        "$ref": "#/$defs/ServerMessageType"
+      },
+      "title": "Server Types",
+      "type": "array"
+    },
+    "error_codes": {
+      "items": {
+        "$ref": "#/$defs/ErrorCode"
+      },
+      "title": "Error Codes",
+      "type": "array"
+    },
+    "add_track": {
+      "$ref": "#/$defs/AddTrackPayload"
+    },
+    "vote": {
+      "$ref": "#/$defs/VotePayload"
+    },
+    "vote_skip": {
+      "$ref": "#/$defs/VoteSkipPayload"
+    },
+    "remove_track": {
+      "$ref": "#/$defs/RemoveTrackPayload"
+    },
+    "seek": {
+      "$ref": "#/$defs/SeekPayload"
+    },
+    "set_add_mode": {
+      "$ref": "#/$defs/SetAddModePayload"
+    },
+    "set_skip_threshold": {
+      "$ref": "#/$defs/SetSkipThresholdPayload"
+    },
+    "remove_participant": {
+      "$ref": "#/$defs/RemoveParticipantPayload"
+    },
+    "clock_ping": {
+      "$ref": "#/$defs/ClockPingPayload"
+    },
+    "clock_pong": {
+      "$ref": "#/$defs/ClockPongPayload"
+    },
+    "command_ack": {
+      "$ref": "#/$defs/CommandAckPayload"
+    },
+    "command_error": {
+      "$ref": "#/$defs/CommandErrorPayload"
+    }
+  },
+  "required": [
+    "envelope",
+    "client_types",
+    "server_types",
+    "error_codes",
+    "add_track",
+    "vote",
+    "vote_skip",
+    "remove_track",
+    "seek",
+    "set_add_mode",
+    "set_skip_threshold",
+    "remove_participant",
+    "clock_ping",
+    "clock_pong",
+    "command_ack",
+    "command_error"
+  ],
+  "title": "ProtocolSchemaBundle",
+  "type": "object"
+}
