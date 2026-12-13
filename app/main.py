@@ -9,7 +9,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from redis.asyncio import from_url as redis_from_url
 
-from app.adapters.search import SearchAdapter, SpotifySearchAdapter, StubSearchAdapter
+from app.adapters.search import (
+    AudiusSearchAdapter,
+    SearchAdapter,
+    SpotifySearchAdapter,
+    StubSearchAdapter,
+)
 from app.api.auth import router as auth_router
 from app.api.health import router as health_router
 from app.api.internal import router as internal_router
@@ -30,6 +35,8 @@ logger = logging.getLogger(__name__)
 
 
 def _build_search_adapter(settings: Settings) -> SearchAdapter:
+    if settings.music_provider == "audius":
+        return AudiusSearchAdapter()
     if settings.music_provider == "spotify":
         return SpotifySearchAdapter(
             client_id=settings.spotify_client_id,

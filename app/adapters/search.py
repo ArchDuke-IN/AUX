@@ -173,3 +173,80 @@ class SpotifySearchAdapter(SearchAdapter):
                     )
                 return results
         raise ProviderUnavailableError("Spotify search failed")
+
+
+class AudiusSearchAdapter(SearchAdapter):
+    """Open-source Audius discovery API search adapter (no API key required)."""
+
+    _DISCOVERY_FALLBACK = "https://discoveryprovider.audius.co"
+
+    def __init__(self, app_name: str = "AUX-ListenTogether") -> None:
+        self.app_name = app_name
+        self._host: str | None = None
+        self._host_expires_at: float = 0.0
+
+    async def _get_host(self, client: httpx.AsyncClient) -> str:
+        now = time.monotonic()
+        if self._host and now < self._host_expires_at:
+            return self._host
+        try:
+            resp = await client.get("https://api.audius.co", timeout=4.0)
+            if resp.status_code == 200:
+                hosts = resp.json().get("data") or []
+                if hosts:
+                    self._host = str(hosts[0]).rstrip("/")
+                    self._host_expires_at = now + 300.0
+                    return self._host
+        except httpx.HTTPError:
+            pass
+        return self._DISCOVERY_FALLBACK
+
+    async def search_tracks(self, query: str, limit: int = 20) -> list[SearchTrackResult]:
+        async with httpx.AsyncClient() as client:
+            host = await self._get_host(client)
+            try:
+                resp = await client.get(
+                    f"{host}/v1/tracks/search",
+                    params={
+                        "query": query,
+                        "app_name": self.app_name,
+                        "limit": min(limit, 30),
+                    },
+                    timeout=6.0,
+                )
+            except httpx.HTTPError as exc:
+                raise ProviderUnavailableError(f"Audius network error: {exc}") from exc
+
+            if resp.status_code == 429:
+                raise ProviderUnavailableError("Audius rate limited")
+            if resp.status_code >= 500 or resp.status_code != 200:
+                raise ProviderUnavailableError(f"Audius error {resp.status_code}")
+
+            items = resp.json().get("data") or []
+            results: list[SearchTrackResult] = []
+            for t in items:
+                track_id = t.get("id")
+                if not track_id or not t.get("is_streamable", True):
+                    continue
+                artwork_obj = t.get("artwork") or {}
+                artwork = artwork_obj.get("480x480") or artwork_obj.get("150x150")
+                artist = (t.get("user") or {}).get("name") or "Unknown Artist"
+                duration_s = int(t.get("duration") or 0)
+                if duration_s <= 0:
+                    continue
+                results.append(
+                    SearchTrackResult(
+                        source="audius",
+                        provider_track_id=str(track_id),
+                        title=str(t.get("title") or "Untitled"),
+                        artist=str(artist),
+                        duration_ms=duration_s * 1000,
+                        artwork_url=artwork,
+                    )
+                )
+            return results[:limit]
+
+    async def resolve_stream_url(self, provider_track_id: str) -> str:
+        async with httpx.AsyncClient() as client:
+            host = await self._get_host(client)
+            return f"{host}/v1/tracks/{provider_track_id}/stream?app_name={self.app_name}"

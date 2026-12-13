@@ -1,16 +1,17 @@
-"""Track search proxy route with 60s Redis cache (SCALE-06)."""
+"""Track search proxy route with 60s Redis cache (SCALE-06) and open-source stream redirect."""
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import RedirectResponse
 
-from app.adapters.search import ProviderUnavailableError, SearchAdapter
+from app.adapters.search import AudiusSearchAdapter, ProviderUnavailableError, SearchAdapter
 from app.api.deps import get_coord, get_search_adapter
 from app.infra.redis_coord import RedisCoordinator
 from app.schemas.rest import TrackSearchItem, TrackSearchResponse
 
-router = APIRouter(prefix="/v1/search", tags=["search"])
+router = APIRouter(prefix="/v1", tags=["search"])
 
 
-@router.get("/tracks", response_model=TrackSearchResponse)
+@router.get("/search/tracks", response_model=TrackSearchResponse)
 async def search_tracks(
     q: str = Query(min_length=1, max_length=200),
     limit: int = Query(default=20, ge=1, le=50),
@@ -48,3 +49,20 @@ async def search_tracks(
         cache_key, [item.model_dump(mode="json") for item in items], ttl_s=60
     )
     return TrackSearchResponse(items=items, cached=False)
+
+
+@router.get("/stream/{source}/{provider_track_id}")
+async def stream_track(
+    source: str,
+    provider_track_id: str,
+    adapter: SearchAdapter = Depends(get_search_adapter),
+) -> RedirectResponse:
+    """Resolve open-source audio stream URL for HTML5 <audio> playback."""
+    if source == "audius":
+        audius = adapter if isinstance(adapter, AudiusSearchAdapter) else AudiusSearchAdapter()
+        url = await audius.resolve_stream_url(provider_track_id)
+        return RedirectResponse(url=url, status_code=status.HTTP_302_FOUND)
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=f"Stream not available for source: {source}",
+    )

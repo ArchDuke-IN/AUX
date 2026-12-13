@@ -1,0 +1,949 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Disc,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Settings,
+  Share2,
+  SkipForward,
+  Trash2,
+  Volume2,
+} from 'lucide-react';
+import { api, buildWsUrl } from '../lib/api';
+import {
+  type ClockSample,
+  computeExpectedPositionMs,
+  computeMedianClockOffset,
+  HtmlAudioPlaybackAdapter,
+} from '../lib/audioPlayer';
+import type { AddMode, RoomSnapshot, TrackSearchItem, WsEnvelope } from '../types/protocol';
+import { CassetteLogo } from './CassetteLogo';
+import { ModalDialog } from './ModalDialog';
+
+interface RoomViewProps {
+  roomId: string;
+  participantId: string;
+  sessionToken: string | null; // null when host uses HttpOnly cookie
+  initialInviteToken?: string | null;
+  onLeave: () => void;
+}
+
+function formatMs(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+function titleGradient(title: string): string {
+  let h = 0;
+  for (let i = 0; i < title.length; i++) h = (h * 31 + title.charCodeAt(i)) % 360;
+  return `linear-gradient(135deg, hsl(${h}, 55%, 32%), hsl(${(h + 45) % 360}, 65%, 20%))`;
+}
+
+export function RoomView({
+  roomId,
+  participantId,
+  sessionToken,
+  initialInviteToken = null,
+  onLeave,
+}: RoomViewProps) {
+  const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
+  const [connStatus, setConnStatus] = useState<'connecting' | 'connected' | 'reconnecting'>('connecting');
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  const [positionMs, setPositionMs] = useState(0);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [vinylMode, setVinylMode] = useState(false);
+  const [showHidden, setShowHidden] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState('');
+
+  // Modals
+  const [addOpen, setAddOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  // Search state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<TrackSearchItem[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  const [inviteToken, setInviteToken] = useState<string | null>(initialInviteToken);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const playerRef = useRef<HtmlAudioPlaybackAdapter | null>(null);
+  const clockSamplesRef = useRef<ClockSample[]>([]);
+  const versionRef = useRef(0);
+  const reconnectAttemptRef = useRef(0);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3500);
+  }, []);
+
+  const sendCommand = useCallback(
+    (type: string, payload: Record<string, unknown> = {}) => {
+      const ws = wsRef.current;
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        showToast('Signal slipped. Reconnecting to the room...');
+        return;
+      }
+      const env: WsEnvelope = {
+        v: 1,
+        type,
+        command_id: crypto.randomUUID(),
+        room_id: roomId,
+        room_version: versionRef.current,
+        payload,
+      };
+      ws.send(JSON.stringify(env));
+    },
+    [roomId, showToast]
+  );
+
+  // Initialize HTML5 <audio> adapter
+  useEffect(() => {
+    const adapter = new HtmlAudioPlaybackAdapter();
+    playerRef.current = adapter;
+    return () => {
+      adapter.destroy();
+      playerRef.current = null;
+    };
+  }, []);
+
+  // WebSocket lifecycle with exponential backoff + full jitter capped at 30s (FR-RT-03)
+  useEffect(() => {
+    let cancelled = false;
+    let reconnectTimer: number | null = null;
+
+    const runClockSync = (ws: WebSocket) => {
+      clockSamplesRef.current = [];
+      for (let i = 0; i < 5; i++) {
+        window.setTimeout(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(
+              JSON.stringify({
+                v: 1,
+                type: 'clock.ping',
+                command_id: crypto.randomUUID(),
+                room_id: roomId,
+                room_version: versionRef.current,
+                payload: { client_send_ms: Date.now() },
+              })
+            );
+          }
+        }, i * 120);
+      }
+    };
+
+    const connect = () => {
+      if (cancelled) return;
+      setConnStatus(reconnectAttemptRef.current > 0 ? 'reconnecting' : 'connecting');
+      const ws = new WebSocket(buildWsUrl(roomId, sessionToken));
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        reconnectAttemptRef.current = 0;
+        setConnStatus('connected');
+        runClockSync(ws);
+      };
+
+      ws.onmessage = (ev) => {
+        const msg: WsEnvelope = JSON.parse(ev.data);
+        if (typeof msg.room_version === 'number') {
+          versionRef.current = Math.max(versionRef.current, msg.room_version);
+        }
+
+        if (msg.type === 'clock.pong') {
+          const t3 = Date.now();
+          const t0 = Number(msg.payload.client_send_ms);
+          const t1 = Number(msg.payload.server_recv_ms);
+          const t2 = Number(msg.payload.server_send_ms);
+          const rttMs = Math.max(0, t3 - t0 - (t2 - t1));
+          const offsetMs = (t1 - t0 + (t2 - t3)) / 2;
+          clockSamplesRef.current.push({ rttMs, offsetMs });
+          setClockOffsetMs(computeMedianClockOffset(clockSamplesRef.current));
+          return;
+        }
+
+        if (msg.type === 'snapshot') {
+          const snap = msg.payload as unknown as RoomSnapshot;
+          setSnapshot(snap);
+          return;
+        }
+
+        if (msg.type === 'delta.queue') {
+          const p = msg.payload as { queued: RoomSnapshot['queued']; hidden: RoomSnapshot['hidden'] };
+          setSnapshot((prev) => (prev ? { ...prev, queued: p.queued, hidden: p.hidden } : prev));
+          return;
+        }
+
+        if (msg.type === 'delta.playback') {
+          const pb = msg.payload as unknown as RoomSnapshot['playback'];
+          setSnapshot((prev) => (prev ? { ...prev, status: pb.state, playback: pb } : prev));
+          return;
+        }
+
+        if (msg.type === 'delta.votes') {
+          const p = msg.payload as Record<string, unknown>;
+          setSnapshot((prev) => {
+            if (!prev) return prev;
+            if (typeof p.skip_count === 'number') {
+              return { ...prev, skip_count: p.skip_count };
+            }
+            const tid = p.track_id as string;
+            const patch = (arr: RoomSnapshot['queued']) =>
+              arr.map((t) =>
+                t.track_id === tid
+                  ? {
+                      ...t,
+                      upvotes: Number(p.upvotes),
+                      downvotes: Number(p.downvotes),
+                      net_score: Number(p.net_score),
+                      status: String(p.status),
+                    }
+                  : t
+              );
+            return { ...prev, queued: patch(prev.queued), hidden: patch(prev.hidden) };
+          });
+          return;
+        }
+
+        if (msg.type === 'delta.presence') {
+          const pres = msg.payload as unknown as RoomSnapshot['presence'];
+          setSnapshot((prev) => (prev ? { ...prev, presence: pres } : prev));
+          return;
+        }
+
+        if (msg.type === 'delta.roles') {
+          const p = msg.payload as Record<string, unknown>;
+          setSnapshot((prev) => {
+            if (!prev) return prev;
+            const next = { ...prev };
+            if (p.add_mode) next.add_mode = p.add_mode as AddMode;
+            if (typeof p.skip_threshold === 'number') next.skip_threshold = p.skip_threshold;
+            return next;
+          });
+          return;
+        }
+
+        if (msg.type === 'event.track_changed') {
+          const p = msg.payload as {
+            track_id: string | null;
+            track?: RoomSnapshot['current_track'];
+            playback: RoomSnapshot['playback'];
+          };
+          setSnapshot((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  current_track: p.track ?? null,
+                  playback: p.playback,
+                  status: p.playback.state,
+                  skip_count: 0,
+                }
+              : prev
+          );
+          if (p.track) {
+            setAnnouncement(`Now playing ${p.track.title} by ${p.track.artist}`);
+          }
+          return;
+        }
+
+        if (msg.type === 'event.room_ended') {
+          setSnapshot((prev) => (prev ? { ...prev, status: 'ended' } : prev));
+          showToast('Room ended by host.');
+          return;
+        }
+
+        if (msg.type === 'event.session_revoked') {
+          const targetId = msg.payload.participant_id;
+          if (targetId === participantId) {
+            showToast('You were removed from the room.');
+            onLeave();
+          }
+          return;
+        }
+
+        if (msg.type === 'command.error') {
+          const code = String(msg.payload.code || '');
+          const message = String(msg.payload.message || 'Command rejected');
+          showToast(`${code}: ${message}`);
+        }
+      };
+
+      ws.onclose = () => {
+        if (cancelled) return;
+        setConnStatus('reconnecting');
+        const exp = Math.min(30_000, 500 * Math.pow(2, reconnectAttemptRef.current));
+        const jitter = Math.random() * exp;
+        reconnectAttemptRef.current += 1;
+        reconnectTimer = window.setTimeout(connect, jitter);
+      };
+    };
+
+    connect();
+    return () => {
+      cancelled = true;
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      wsRef.current?.close();
+    };
+  }, [roomId, sessionToken, participantId, onLeave, showToast]);
+
+  // Sync audio player & UI progress timer
+  useEffect(() => {
+    if (!snapshot || !playerRef.current) return;
+    playerRef.current.syncToState(
+      snapshot.current_track,
+      snapshot.playback,
+      clockOffsetMs,
+      () => setAutoplayBlocked(true)
+    );
+  }, [snapshot, clockOffsetMs]);
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (!snapshot?.current_track) {
+        setPositionMs(0);
+        return;
+      }
+      const expected = computeExpectedPositionMs(
+        snapshot.playback,
+        clockOffsetMs,
+        snapshot.current_track.duration_ms
+      );
+      setPositionMs(expected);
+      playerRef.current?.syncToState(
+        snapshot.current_track,
+        snapshot.playback,
+        clockOffsetMs,
+        () => setAutoplayBlocked(true)
+      );
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [snapshot, clockOffsetMs]);
+
+  const isHost = useMemo(() => {
+    const me = snapshot?.presence.participants.find((p) => p.participant_id === participantId);
+    return me?.role === 'host';
+  }, [snapshot, participantId]);
+
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!searchQuery.trim()) return;
+    setSearching(true);
+    setSearchError(null);
+    try {
+      const res = await api.searchTracks(searchQuery.trim());
+      setSearchResults(res.items);
+    } catch (err) {
+      setSearchError(err instanceof Error ? err.message : 'Search unavailable');
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handleAddTrack = (item: TrackSearchItem) => {
+    sendCommand('command.add_track', {
+      source: item.source,
+      provider_track_id: item.provider_track_id,
+      title: item.title,
+      artist: item.artist,
+      duration_ms: item.duration_ms,
+      artwork_url: item.artwork_url,
+    });
+    showToast(`Queued "${item.title}"`);
+  };
+
+  const handleUnlockAudio = async () => {
+    if (await playerRef.current?.unlockAutoplay()) {
+      setAutoplayBlocked(false);
+      showToast("You're in sync with the room.");
+    }
+  };
+
+  const inviteUrl = inviteToken ? `${window.location.origin}/?invite=${inviteToken}` : '';
+
+  if (!snapshot) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 p-6">
+        <CassetteLogo />
+        <p className="font-mono text-sm text-text-secondary">TUNING INTO ROOM...</p>
+      </div>
+    );
+  }
+
+  if (snapshot.status === 'ended') {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-6 p-6 text-center">
+        <CassetteLogo />
+        <div className="max-w-md border-2 border-text-primary bg-bg-raised p-6 shadow-[4px_4px_0px_#E5532D]">
+          <h1 className="font-display text-2xl uppercase mb-2">Tape Ejected</h1>
+          <p className="text-text-secondary mb-6">This listening room has ended.</p>
+          <button
+            type="button"
+            onClick={onLeave}
+            className="px-5 py-2.5 bg-bg-cream text-text-ink font-mono font-bold border-2 border-text-ink shadow-[3px_3px_0px_#E5532D]"
+          >
+            BACK TO HOME
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const current = snapshot.current_track;
+  const progressPct =
+    current && current.duration_ms > 0 ? Math.min(100, (positionMs / current.duration_ms) * 100) : 0;
+
+  return (
+    <div className="min-h-screen flex flex-col max-w-6xl mx-auto px-4 sm:px-6 py-5 gap-6">
+      <div className="sr-only" aria-live="polite">
+        {announcement}
+      </div>
+
+      {/* Header */}
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-line-subtle pb-4">
+        <div className="flex items-center gap-2">
+          <span className="px-4 py-1.5 rounded-full bg-bg-cream text-text-ink border-2 border-text-ink shadow-[2px_2px_0px_#38342C] font-mono text-xs font-bold uppercase">
+            {snapshot.name}
+          </span>
+          <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-bg-raised border-2 border-line-subtle font-mono text-xs">
+            <span
+              className={`w-2 h-2 rounded-full ${
+                connStatus === 'connected' ? 'bg-state-success' : 'bg-state-warning'
+              }`}
+            />
+            {connStatus === 'connected'
+              ? `${snapshot.presence.total_connected} IN SYNC`
+              : 'RECONNECTING...'}
+          </span>
+        </div>
+
+        <button type="button" onClick={onLeave} aria-label="AUX Home">
+          <CassetteLogo />
+        </button>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setAddOpen(true)}
+            className="min-h-[44px] px-4 py-2 bg-primary text-on-primary font-mono text-xs font-bold border-2 border-text-ink shadow-[3px_3px_0px_#E9D2AF] inline-flex items-center gap-1.5 hover:brightness-110"
+          >
+            <Plus className="w-4 h-4" /> ADD TRACK
+          </button>
+          <button
+            type="button"
+            onClick={() => setShareOpen(true)}
+            aria-label="Share room"
+            className="min-h-[44px] min-w-[44px] px-3 py-2 bg-bg-raised border-2 border-line-subtle hover:border-text-primary inline-flex items-center justify-center"
+          >
+            <Share2 className="w-4 h-4" />
+          </button>
+          {isHost && (
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              aria-label="Host settings"
+              className="min-h-[44px] min-w-[44px] px-3 py-2 bg-bg-raised border-2 border-line-subtle hover:border-text-primary inline-flex items-center justify-center"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </header>
+
+      {/* Autoplay Gate Banner */}
+      {autoplayBlocked && (
+        <div className="flex items-center justify-between gap-4 p-4 bg-accent-hot text-on-primary border-2 border-text-primary shadow-[3px_3px_0px_#E9D2AF]">
+          <div className="flex items-center gap-3 font-mono text-sm font-bold">
+            <Volume2 className="w-5 h-5" />
+            <span>BROWSER MUTED AUTOPLAY — TAP TO UNLOCK ROOM AUDIO</span>
+          </div>
+          <button
+            type="button"
+            onClick={handleUnlockAudio}
+            className="px-4 py-2 bg-bg-cream text-text-ink font-mono text-xs font-bold border-2 border-text-ink"
+          >
+            TAP TO LISTEN
+          </button>
+        </div>
+      )}
+
+      {/* Main 2-column layout: Player Deck + Queue */}
+      <main className="grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1">
+        {/* Left: Now Playing Deck */}
+        <section className="lg:col-span-5 flex flex-col gap-4">
+          <div className="border-2 border-text-primary bg-bg-raised p-5 shadow-[4px_4px_0px_#38342C]">
+            <div className="flex items-center justify-between mb-3">
+              <span className="font-mono text-xs font-bold uppercase tracking-wider text-accent-now">
+                {snapshot.status === 'playing'
+                  ? '● DECK PLAYING'
+                  : snapshot.status === 'paused'
+                    ? '❚❚ DECK PAUSED'
+                    : '○ DECK IDLE'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setVinylMode((v) => !v)}
+                className={`px-2.5 py-1 font-mono text-[11px] border ${
+                  vinylMode
+                    ? 'border-accent-now text-accent-now'
+                    : 'border-line-subtle text-text-secondary'
+                } inline-flex items-center gap-1`}
+              >
+                <Disc className="w-3.5 h-3.5" /> VINYL
+              </button>
+            </div>
+
+            {/* Album Art */}
+            <div className="aspect-square w-full border-2 border-line-subtle bg-bg-base overflow-hidden mb-4 flex items-center justify-center relative">
+              {current ? (
+                current.artwork_url ? (
+                  <img
+                    src={current.artwork_url}
+                    alt={`${current.title} artwork`}
+                    className={`w-full h-full object-cover ${
+                      vinylMode ? 'rounded-full scale-90 border-4 border-text-ink' : ''
+                    } ${vinylMode && snapshot.status === 'playing' ? 'animate-spin' : ''}`}
+                    style={vinylMode ? { animationDuration: '6s' } : undefined}
+                  />
+                ) : (
+                  <div
+                    className="w-full h-full flex items-center justify-center p-6 text-center"
+                    style={{ background: titleGradient(current.title) }}
+                  >
+                    <span className="font-display text-2xl text-text-primary">{current.title}</span>
+                  </div>
+                )
+              ) : (
+                <div className="hatch-bg w-full h-full flex flex-col items-center justify-center p-6 text-center gap-3">
+                  <p className="font-mono text-xs text-text-secondary">
+                    NOTHING QUEUED YET. ADD THE FIRST TRACK.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setAddOpen(true)}
+                    className="px-4 py-2 bg-primary text-on-primary font-mono text-xs font-bold border-2 border-text-ink"
+                  >
+                    + ADD TRACK
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {current && (
+              <>
+                <div className="mb-3">
+                  <h2 className="font-title text-xl font-bold truncate">{current.title}</h2>
+                  <p className="text-sm text-text-secondary truncate">
+                    {current.artist} · <span className="font-mono text-xs">+{current.added_by_name}</span>
+                  </p>
+                </div>
+
+                {/* Progress Bar */}
+                <div className="mb-4">
+                  <div
+                    className="w-full h-3 bg-bg-base border border-line-subtle cursor-pointer relative"
+                    onClick={(e) => {
+                      if (!isHost || !current) return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                      sendCommand('command.seek', {
+                        position_ms: Math.floor(ratio * current.duration_ms),
+                      });
+                    }}
+                  >
+                    <div
+                      className="h-full bg-accent-now transition-all duration-300"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                  <div className="flex justify-between font-mono text-xs text-text-secondary mt-1">
+                    <span>{formatMs(positionMs)}</span>
+                    <span>{formatMs(current.duration_ms)}</span>
+                  </div>
+                </div>
+
+                {/* Transport & Skip Controls */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    {isHost && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          sendCommand(
+                            snapshot.status === 'playing' ? 'command.pause' : 'command.play'
+                          )
+                        }
+                        className="min-h-[44px] px-4 py-2 bg-bg-cream text-text-ink font-mono text-xs font-bold border-2 border-text-ink shadow-[2px_2px_0px_#E8A24A] inline-flex items-center gap-1.5"
+                      >
+                        {snapshot.status === 'playing' ? (
+                          <>
+                            <Pause className="w-4 h-4" /> PAUSE
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-4 h-4" /> PLAY
+                          </>
+                        )}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        sendCommand('command.vote_skip', { track_id: current.track_id })
+                      }
+                      className="min-h-[44px] px-3.5 py-2 bg-bg-base border-2 border-line-subtle hover:border-accent-hot font-mono text-xs font-bold inline-flex items-center gap-1.5"
+                    >
+                      <SkipForward className="w-4 h-4 text-accent-hot" />
+                      SKIP {snapshot.skip_count}/{snapshot.skip_threshold}
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (playerRef.current && current) {
+                        playerRef.current.syncToState(
+                          current,
+                          snapshot.playback,
+                          clockOffsetMs,
+                          () => setAutoplayBlocked(true)
+                        );
+                        showToast("You're in sync with the room.");
+                      }
+                    }}
+                    title="Resync audio"
+                    className="min-h-[44px] px-3 py-2 bg-bg-base border-2 border-line-subtle hover:border-text-primary font-mono text-xs inline-flex items-center gap-1"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> SYNC
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Presence Strip */}
+          <div className="border-2 border-line-subtle bg-bg-raised p-4">
+            <div className="flex items-center justify-between mb-2">
+              <span className="font-mono text-xs font-bold uppercase text-text-secondary">
+                LISTENERS ({snapshot.presence.total_connected})
+              </span>
+              <span className="font-mono text-[11px] text-text-secondary">
+                ADD MODE: {snapshot.add_mode.toUpperCase()}
+              </span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {snapshot.presence.participants.map((p) => (
+                <span
+                  key={p.participant_id}
+                  className={`px-2.5 py-1 font-mono text-xs border ${
+                    p.role === 'host'
+                      ? 'border-accent-now text-accent-now bg-bg-base'
+                      : 'border-line-subtle text-text-primary bg-bg-base'
+                  }`}
+                >
+                  {p.display_name}
+                  {p.role === 'host' ? ' ★' : ''}
+                </span>
+              ))}
+              {snapshot.presence.overflow_count > 0 && (
+                <span className="px-2.5 py-1 font-mono text-xs border border-line-subtle text-text-secondary">
+                  +{snapshot.presence.overflow_count} MORE
+                </span>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* Right: Up-Next Queue */}
+        <section className="lg:col-span-7 border-2 border-line-subtle bg-bg-raised p-5 flex flex-col gap-4">
+          <div className="flex items-center justify-between border-b-2 border-line-subtle pb-3">
+            <h2 className="font-display text-xl uppercase">
+              UP NEXT ({snapshot.queued.length})
+            </h2>
+            <span className="font-mono text-xs text-text-secondary">
+              v{snapshot.room_version} · AUDIUS OPEN AUDIO
+            </span>
+          </div>
+
+          {snapshot.queued.length === 0 ? (
+            <div className="py-12 text-center font-mono text-sm text-text-secondary">
+              Queue is empty. Search & add open-source tracks from Audius.
+            </div>
+          ) : (
+            <ul className="flex flex-col gap-2">
+              {snapshot.queued.map((t, idx) => (
+                <li
+                  key={t.track_id}
+                  className="flex items-center justify-between gap-3 p-3 bg-bg-base border-2 border-line-subtle hover:border-text-primary"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="font-mono text-xs text-text-secondary w-6">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    {t.artwork_url ? (
+                      <img
+                        src={t.artwork_url}
+                        alt=""
+                        className="w-11 h-11 object-cover border border-line-subtle shrink-0"
+                      />
+                    ) : (
+                      <div
+                        className="w-11 h-11 border border-line-subtle shrink-0"
+                        style={{ background: titleGradient(t.title) }}
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <p className="font-title font-bold text-sm truncate">{t.title}</p>
+                      <p className="text-xs text-text-secondary truncate">
+                        {t.artist} · {formatMs(t.duration_ms)} · +{t.added_by_name}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={`Upvote ${t.title}`}
+                      onClick={() =>
+                        sendCommand('command.vote', { track_id: t.track_id, value: 1 })
+                      }
+                      className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center border border-line-subtle hover:border-accent-now hover:text-accent-now"
+                    >
+                      <ChevronUp className="w-4 h-4" />
+                    </button>
+                    <span className="font-mono text-xs font-bold w-7 text-center">
+                      {t.net_score > 0 ? `+${t.net_score}` : t.net_score}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Downvote ${t.title}`}
+                      onClick={() =>
+                        sendCommand('command.vote', { track_id: t.track_id, value: -1 })
+                      }
+                      className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center border border-line-subtle hover:border-accent-hot hover:text-accent-hot"
+                    >
+                      <ChevronDown className="w-4 h-4" />
+                    </button>
+                    {(isHost || t.added_by_id === participantId) && (
+                      <button
+                        type="button"
+                        aria-label={`Remove ${t.title}`}
+                        onClick={() =>
+                          sendCommand('command.remove_track', { track_id: t.track_id })
+                        }
+                        className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center border border-line-subtle hover:border-accent-hot text-text-secondary hover:text-accent-hot"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {snapshot.hidden.length > 0 && (
+            <div className="pt-2 border-t border-line-subtle">
+              <button
+                type="button"
+                onClick={() => setShowHidden((h) => !h)}
+                className="font-mono text-xs text-text-secondary hover:text-text-primary"
+              >
+                {showHidden ? '▾' : '▸'} HIDDEN ({snapshot.hidden.length})
+              </button>
+              {showHidden && (
+                <ul className="mt-2 flex flex-col gap-1.5 opacity-75">
+                  {snapshot.hidden.map((t) => (
+                    <li
+                      key={t.track_id}
+                      className="flex items-center justify-between p-2 bg-bg-base border border-line-subtle text-xs"
+                    >
+                      <span className="truncate">
+                        {t.title} — {t.artist} ({t.net_score})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          sendCommand('command.vote', { track_id: t.track_id, value: 1 })
+                        }
+                        className="px-2 py-1 border border-line-subtle font-mono"
+                      >
+                        RESTORE (+1)
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </section>
+      </main>
+
+      {/* Toast */}
+      {toast && (
+        <div className="fixed bottom-5 right-5 z-50 px-4 py-3 bg-bg-cream text-text-ink font-mono text-xs font-bold border-2 border-text-ink shadow-[3px_3px_0px_#E5532D]">
+          {toast}
+        </div>
+      )}
+
+      {/* Add Track Modal */}
+      <ModalDialog open={addOpen} onClose={() => setAddOpen(false)} title="Add Track (Audius)">
+        <form onSubmit={handleSearch} className="flex gap-2 mb-4">
+          <input
+            type="search"
+            autoFocus
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search song or artist..."
+            className="flex-1 px-3 py-2.5 bg-bg-base border-2 border-line-subtle text-text-primary font-body text-sm focus:border-primary"
+          />
+          <button
+            type="submit"
+            disabled={searching}
+            className="px-4 py-2.5 bg-primary text-on-primary font-mono text-xs font-bold border-2 border-text-ink"
+          >
+            {searching ? '...' : 'SEARCH'}
+          </button>
+        </form>
+        {searchError && <p className="font-mono text-xs text-accent-hot mb-3">{searchError}</p>}
+        <ul className="max-h-80 overflow-y-auto flex flex-col gap-2">
+          {searchResults.map((item) => (
+            <li
+              key={`${item.source}-${item.provider_track_id}`}
+              className="flex items-center justify-between gap-3 p-2.5 bg-bg-base border border-line-subtle"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                {item.artwork_url && (
+                  <img src={item.artwork_url} alt="" className="w-10 h-10 object-cover shrink-0" />
+                )}
+                <div className="min-w-0">
+                  <p className="font-title text-sm font-bold truncate">{item.title}</p>
+                  <p className="text-xs text-text-secondary truncate">
+                    {item.artist} · {formatMs(item.duration_ms)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => handleAddTrack(item)}
+                className="px-3 py-2 bg-bg-cream text-text-ink font-mono text-xs font-bold border border-text-ink shrink-0"
+              >
+                + ADD
+              </button>
+            </li>
+          ))}
+        </ul>
+      </ModalDialog>
+
+      {/* Share Modal */}
+      <ModalDialog open={shareOpen} onClose={() => setShareOpen(false)} title="Share Room">
+        {inviteUrl ? (
+          <div className="flex flex-col gap-3">
+            <p className="text-sm text-text-secondary">
+              Anyone with this link can join and listen in sync.
+            </p>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                readOnly
+                value={inviteUrl}
+                className="flex-1 px-3 py-2 bg-bg-base border-2 border-line-subtle font-mono text-xs"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(inviteUrl);
+                  showToast('Invite link copied.');
+                }}
+                className="px-4 py-2 bg-primary text-on-primary font-mono text-xs font-bold border-2 border-text-ink inline-flex items-center gap-1"
+              >
+                <Copy className="w-3.5 h-3.5" /> COPY
+              </button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm text-text-secondary">
+            Only the host can view or regenerate the invite link.
+          </p>
+        )}
+      </ModalDialog>
+
+      {/* Host Settings Modal */}
+      <ModalDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Host Deck Settings">
+        <div className="flex flex-col gap-4">
+          <div>
+            <label className="block font-mono text-xs font-bold mb-1.5">ADD PERMISSIONS</label>
+            <div className="grid grid-cols-3 gap-2">
+              {(['everyone', 'approved', 'host_only'] as AddMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => sendCommand('command.set_add_mode', { add_mode: mode })}
+                  className={`py-2 font-mono text-xs border-2 ${
+                    snapshot.add_mode === mode
+                      ? 'bg-primary text-on-primary border-text-ink font-bold'
+                      : 'bg-bg-base border-line-subtle'
+                  }`}
+                >
+                  {mode.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="block font-mono text-xs font-bold mb-1.5">
+              SKIP THRESHOLD ({snapshot.skip_threshold})
+            </label>
+            <input
+              type="range"
+              min={1}
+              max={10}
+              value={snapshot.skip_threshold}
+              onChange={(e) =>
+                sendCommand('command.set_skip_threshold', {
+                  skip_threshold: Number(e.target.value),
+                })
+              }
+              className="w-full accent-primary"
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-2 pt-2 border-t border-line-subtle">
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await api.regenerateInvite(roomId);
+                setInviteToken(res.invite_token);
+                showToast('Invite link rotated.');
+              }}
+              className="px-3 py-2 bg-bg-base border-2 border-line-subtle hover:border-text-primary font-mono text-xs"
+            >
+              ROTATE INVITE LINK
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                sendCommand('command.end_room', {});
+                setSettingsOpen(false);
+              }}
+              className="px-3 py-2 bg-accent-hot text-on-primary border-2 border-text-ink font-mono text-xs font-bold"
+            >
+              END ROOM
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
+    </div>
+  );
+}

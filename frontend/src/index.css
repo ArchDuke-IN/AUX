@@ -1,0 +1,43 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    background-color: #131210;
+    color: #E9D2AF;
+  }
+
+  :focus-visible {
+    outline: 2px solid #E8A24A;
+    outline-offset: 2px;
+  }
+}
+
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  background-color: rgba(19, 18, 16, 0.78);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.hatch-bg {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #38342C 0px,
+    #38342C 1px,
+    transparent 1px,
+    transparent 6px
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

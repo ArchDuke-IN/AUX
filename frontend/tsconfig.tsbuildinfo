@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/cassettelogo.tsx","./src/components/modaldialog.tsx","./src/components/roomview.tsx","./src/lib/api.ts","./src/lib/audioplayer.ts","./src/types/protocol.ts"],"version":"5.9.3"}
