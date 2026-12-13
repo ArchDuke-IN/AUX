@@ -342,6 +342,7 @@ class RoomRepository:
                     created_at=now,
                 )
                 session.add(room)
+                await session.flush()
                 session.add(
                     PlaybackStateModel(
                         room_id=room_id,
@@ -358,7 +359,7 @@ class RoomRepository:
                         id=host_participant_id,
                         room_id=room_id,
                         user_id=host_user_id,
-                        display_name=host_display_name[:24],
+                        display_name=(host_display_name or "Host")[:24],
                         role="host",
                         is_approved=True,
                         is_connected=False,

@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from redis.asyncio import from_url as redis_from_url
 
@@ -161,13 +162,18 @@ def create_app(
         lifespan=lifespan,
     )
 
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=[cfg.frontend_url],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    @app.exception_handler(Exception)
+    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        return JSONResponse(
+            status_code=500,
+            content={
+                "detail": {
+                    "code": "INTERNAL_ERROR",
+                    "message": f"{type(exc).__name__}: {exc}" if not is_prod else f"Internal error ({type(exc).__name__})",
+                }
+            },
+        )
 
     @app.middleware("http")
     async def correlation_and_security_headers(request: Request, call_next) -> Response:
@@ -192,6 +198,15 @@ def create_app(
             "max-age=15552000; includeSubDomains"  # >= 6 months (180 days)
         )
         return response
+
+    allowed_origin = cfg.frontend_url.rstrip("/")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[allowed_origin] if allowed_origin else [],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
     app.include_router(health_router)
     app.include_router(auth_router)
