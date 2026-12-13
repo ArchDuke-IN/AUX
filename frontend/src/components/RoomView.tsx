@@ -64,7 +64,10 @@ export function RoomView({
   const [positionMs, setPositionMs] = useState(0);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [vinylMode, setVinylMode] = useState(false);
+  const [vinylMode, setVinylMode] = useState<boolean>(
+    () => localStorage.getItem('aux_pref_vinyl') === 'true'
+  );
+  const [confirmEndRoom, setConfirmEndRoom] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState('');
@@ -524,7 +527,7 @@ export function RoomView({
   const totalQueuedMs = snapshot.queued.reduce((acc, t) => acc + t.duration_ms, 0);
 
   return (
-    <div className="min-h-screen flex flex-col max-w-6xl mx-auto px-6 py-6 gap-6">
+    <div className="min-h-screen flex flex-col max-w-6xl mx-auto px-6 py-6 pb-24 lg:pb-6 gap-6">
       <div className="sr-only" aria-live="polite">
         {announcement}
       </div>
@@ -1149,7 +1152,14 @@ export function RoomView({
       </ModalDialog>
 
       {/* Host Settings Modal */}
-      <ModalDialog open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Host Deck Settings">
+      <ModalDialog
+        open={settingsOpen}
+        onClose={() => {
+          setSettingsOpen(false);
+          setConfirmEndRoom(false);
+        }}
+        title="Host Deck Settings"
+      >
         <div className="flex flex-col gap-4">
           <div>
             <label className="block font-mono text-xs font-bold mb-1.5">ADD PERMISSIONS</label>
@@ -1189,7 +1199,52 @@ export function RoomView({
             />
           </div>
 
-          <div className="flex flex-wrap gap-2 pt-2 border-t border-line-subtle">
+          {/* FR-HOST-03 / SEC-04: Participants list & removal */}
+          <div className="pt-2 border-t border-line-subtle">
+            <div className="flex items-center justify-between mb-2">
+              <span className="font-mono text-xs font-bold">
+                PARTICIPANTS ({snapshot.presence.participants.length})
+              </span>
+            </div>
+            <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+              {snapshot.presence.participants.map((p) => (
+                <div
+                  key={p.participant_id}
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-bg-base border border-line-subtle"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        p.is_connected ? 'bg-state-success' : 'bg-line-subtle'
+                      }`}
+                    />
+                    <span className="font-mono text-xs text-text-primary truncate">
+                      {p.display_name}
+                    </span>
+                    <span className="font-mono text-[10px] uppercase text-text-secondary shrink-0">
+                      {p.role}
+                    </span>
+                  </div>
+                  {p.participant_id !== participantId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sendCommand('command.remove_participant', {
+                          participant_id: p.participant_id,
+                        });
+                        showToast(`Removed ${p.display_name}.`);
+                      }}
+                      className="px-2.5 py-0.5 rounded-full bg-bg-raised text-accent-hot border border-accent-hot font-mono text-[10px] font-bold uppercase hover:bg-accent-hot hover:text-on-accent-hot shrink-0"
+                    >
+                      REMOVE
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-line-subtle">
             <button
               type="button"
               onClick={async () => {
@@ -1201,19 +1256,50 @@ export function RoomView({
             >
               ROTATE INVITE LINK
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                sendCommand('command.end_room', {});
-                setSettingsOpen(false);
-              }}
-              className="px-3 py-2 bg-accent-hot text-on-primary border-2 border-text-ink font-mono text-xs font-bold"
-            >
-              END ROOM
-            </button>
+
+            {!confirmEndRoom ? (
+              <button
+                type="button"
+                onClick={() => setConfirmEndRoom(true)}
+                className="px-3 py-2 bg-accent-hot text-on-primary border-2 border-text-ink font-mono text-xs font-bold"
+              >
+                END ROOM
+              </button>
+            ) : (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    sendCommand('command.end_room', {});
+                    setConfirmEndRoom(false);
+                    setSettingsOpen(false);
+                  }}
+                  className="px-3 py-2 bg-accent-hot text-on-primary border-2 border-text-ink font-mono text-xs font-bold"
+                >
+                  CONFIRM END ROOM
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmEndRoom(false)}
+                  className="px-3 py-2 bg-bg-base border-2 border-line-subtle font-mono text-xs"
+                >
+                  CANCEL
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </ModalDialog>
+
+      {/* Mobile Floating Add Track Pill matching Stitch room_view_mobile */}
+      <button
+        type="button"
+        onClick={() => setAddOpen(true)}
+        className="fixed bottom-5 right-5 z-40 lg:hidden px-5 py-3 rounded-full bg-accent-now text-on-accent-now border-2 border-text-primary font-mono text-xs font-bold uppercase tracking-wider shadow-[3px_3px_0px_#E9D2AF] inline-flex items-center gap-2 hover:bg-bg-cream hover:text-text-ink transition-colors"
+      >
+        <Plus className="w-4 h-4" />
+        <span>Add track</span>
+      </button>
     </div>
   );
 }

@@ -92,6 +92,55 @@ export const api = {
   recommendedTracks() {
     return apiFetch<{ items: TrackSearchItem[]; cached: boolean }>('/v1/search/recommended');
   },
+  listHostedRooms() {
+    return apiFetch<
+      Array<{
+        room_id: string;
+        name: string;
+        status: string;
+        room_version: number;
+        created_at: string;
+      }>
+    >('/v1/rooms/hosted');
+  },
+  deleteRoom(roomId: string) {
+    return apiFetch<void>(`/v1/rooms/${encodeURIComponent(roomId)}`, { method: 'DELETE' });
+  },
+  deleteMe() {
+    return apiFetch<{ status: string; user_id: string }>('/v1/me', { method: 'DELETE' });
+  },
+  inspectRoom(roomId: string, adminKey: string) {
+    return apiFetch<Record<string, unknown>>(
+      `/internal/rooms/${encodeURIComponent(roomId)}`,
+      { headers: { 'X-Admin-Key': adminKey } }
+    );
+  },
+  listFeatureFlags(adminKey: string) {
+    return apiFetch<
+      Array<{
+        key: string;
+        enabled: boolean;
+        rollout_percentage: number;
+        description: string;
+      }>
+    >('/internal/feature-flags', { headers: { 'X-Admin-Key': adminKey } });
+  },
+  upsertFeatureFlag(
+    key: string,
+    adminKey: string,
+    body: { enabled: boolean; rollout_percentage: number; description: string }
+  ) {
+    return apiFetch<{
+      key: string;
+      enabled: boolean;
+      rollout_percentage: number;
+      description: string;
+    }>(`/internal/feature-flags/${encodeURIComponent(key)}`, {
+      method: 'PUT',
+      headers: { 'X-Admin-Key': adminKey },
+      body: JSON.stringify(body),
+    });
+  },
 };
 
 export function buildWsUrl(roomId: string, token?: string | null): string {

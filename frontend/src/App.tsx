@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AccountModal } from './components/AccountModal';
+import { AdminModal } from './components/AdminModal';
 import { CassetteLogo } from './components/CassetteLogo';
 import { ModalDialog } from './components/ModalDialog';
 import { RoomView } from './components/RoomView';
@@ -19,8 +21,26 @@ export function App() {
 
   // Modals & forms
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [accountModalOpen, setAccountModalOpen] = useState(false);
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [vinylMode, setVinylMode] = useState<boolean>(
+    () => localStorage.getItem('aux_pref_vinyl') === 'true'
+  );
+  const [reducedMotion, setReducedMotion] = useState<boolean>(
+    () => localStorage.getItem('aux_pref_reduced_motion') === 'true'
+  );
   const [showLinkInput, setShowLinkInput] = useState(true);
   const [pasteLink, setPasteLink] = useState('');
+
+  const handleToggleVinylMode = (next: boolean) => {
+    setVinylMode(next);
+    localStorage.setItem('aux_pref_vinyl', String(next));
+  };
+
+  const handleToggleReducedMotion = (next: boolean) => {
+    setReducedMotion(next);
+    localStorage.setItem('aux_pref_reduced_motion', String(next));
+  };
 
   // Auth form
   const [email, setEmail] = useState('');
@@ -284,8 +304,22 @@ export function App() {
             </a>
 
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setAdminModalOpen(true)}
+                className="hidden sm:inline-flex px-3 py-1.5 rounded-full bg-bg-raised text-text-secondary border-2 border-line-subtle font-mono text-xs font-bold uppercase hover:border-text-primary hover:text-text-primary transition-colors"
+              >
+                Admin
+              </button>
               {user ? (
                 <>
+                  <button
+                    type="button"
+                    onClick={() => setAccountModalOpen(true)}
+                    className="hidden sm:inline-flex px-4 py-1.5 rounded-full bg-bg-raised text-text-primary border-2 border-line-subtle font-mono text-xs font-bold uppercase hover:border-text-primary"
+                  >
+                    Account
+                  </button>
                   <button
                     type="button"
                     onClick={() => setAuthModalOpen(true)}
@@ -559,6 +593,34 @@ export function App() {
           </form>
         )}
       </ModalDialog>
+
+      <AccountModal
+        open={accountModalOpen}
+        onClose={() => setAccountModalOpen(false)}
+        user={user}
+        vinylMode={vinylMode}
+        onToggleVinylMode={handleToggleVinylMode}
+        reducedMotion={reducedMotion}
+        onToggleReducedMotion={handleToggleReducedMotion}
+        onOpenRoom={(roomId) => {
+          if (!user) return;
+          setActiveRoom({
+            roomId,
+            participantId: user.user_id,
+            sessionToken: null,
+            inviteToken: null,
+          });
+        }}
+        onAccountDeleted={() => {
+          setUser(null);
+          setActiveRoom(null);
+        }}
+      />
+
+      <AdminModal
+        open={adminModalOpen}
+        onClose={() => setAdminModalOpen(false)}
+      />
     </div>
   );
 }
