@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CassetteLogo } from './components/CassetteLogo';
+import { ModalDialog } from './components/ModalDialog';
 import { RoomView } from './components/RoomView';
 import { api } from './lib/api';
 
@@ -16,6 +17,11 @@ export function App() {
   );
   const [activeRoom, setActiveRoom] = useState<ActiveRoom | null>(null);
 
+  // Modals & forms
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [showLinkInput, setShowLinkInput] = useState(true);
+  const [pasteLink, setPasteLink] = useState('');
+
   // Auth form
   const [email, setEmail] = useState('');
   const [hostName, setHostName] = useState('');
@@ -25,7 +31,7 @@ export function App() {
   const [roomName, setRoomName] = useState('Late Night Tape');
 
   // Join room flow (?invite=...)
-  const [inviteParam] = useState<string | null>(() =>
+  const [inviteParam, setInviteParam] = useState<string | null>(() =>
     new URLSearchParams(window.location.search).get('invite')
   );
   const [preview, setPreview] = useState<{
@@ -47,6 +53,7 @@ export function App() {
 
   useEffect(() => {
     if (!inviteParam) return;
+    setPreviewError(null);
     api
       .previewRoom(inviteParam)
       .then(setPreview)
@@ -78,6 +85,7 @@ export function App() {
     setError(null);
     try {
       const res = await api.createRoom(roomName);
+      setAuthModalOpen(false);
       setActiveRoom({
         roomId: res.room_id,
         participantId: res.participant_id,
@@ -106,6 +114,21 @@ export function App() {
     }
   };
 
+  const handlePasteJoin = (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = pasteLink.trim();
+    if (!raw) return;
+    let token = raw;
+    try {
+      const u = new URL(raw);
+      token = u.searchParams.get('invite') || u.pathname.split('/').filter(Boolean).pop() || raw;
+    } catch {
+      // treat raw string as invite token
+    }
+    window.history.replaceState({}, '', `/?invite=${encodeURIComponent(token)}`);
+    setInviteParam(token);
+  };
+
   if (activeRoom) {
     return (
       <RoomView
@@ -115,177 +138,407 @@ export function App() {
         initialInviteToken={activeRoom.inviteToken}
         onLeave={() => {
           setActiveRoom(null);
+          setInviteParam(null);
           window.history.replaceState({}, '', '/');
         }}
       />
     );
   }
 
-  return (
-    <div className="min-h-screen flex flex-col max-w-5xl mx-auto px-6 py-8 gap-10">
-      <header className="flex items-center justify-between border-b-2 border-line-subtle pb-4">
-        <CassetteLogo />
-        {user ? (
-          <div className="flex items-center gap-3">
-            <span className="font-mono text-xs text-text-secondary">{user.email}</span>
-            <button
-              type="button"
-              onClick={async () => {
-                await api.logout();
-                setUser(null);
-              }}
-              className="px-3 py-1.5 border-2 border-line-subtle font-mono text-xs hover:border-text-primary"
-            >
-              SIGN OUT
-            </button>
-          </div>
-        ) : (
-          <span className="font-mono text-xs text-text-secondary">TYPE II CHROME · SYNC DECK</span>
-        )}
-      </header>
-
-      {inviteParam ? (
-        <main className="my-auto max-w-md mx-auto w-full bg-bg-cream text-text-ink border-[3px] border-text-ink rounded-lg p-6 shadow-[5px_5px_0px_#38342C]">
-          {previewError ? (
-            <>
-              <h1 className="font-display text-[26px] uppercase mb-2">Invalid Link</h1>
-              <p className="text-sm mb-4">{previewError}</p>
-              <a
-                href="/"
-                className="inline-block px-5 py-2.5 rounded-full bg-accent-now text-on-accent-now font-mono text-xs font-bold border-2 border-text-ink shadow-[2px_2px_0px_#191815]"
-              >
-                GO HOME
-              </a>
-            </>
-          ) : preview ? (
-            <form onSubmit={handleJoinRoom} className="flex flex-col gap-5">
-              <div className="space-y-2 border-b-2 border-text-ink pb-4">
-                <span className="font-mono text-xs font-bold uppercase text-text-ink">
-                  INVITE TO ROOM
-                </span>
-                <h1 className="font-display text-[26px] leading-[30px] text-text-ink truncate">
-                  {preview.name}
-                </h1>
-                <div className="flex items-center gap-2 pt-1">
-                  <span className="w-7 h-7 rounded-full bg-accent-now text-on-accent-now border border-text-ink font-mono text-xs font-bold flex items-center justify-center">
-                    {preview.name.charAt(0).toUpperCase()}
-                  </span>
-                  <span className="font-body text-sm text-text-ink">
-                    {preview.participant_count} listening · {preview.status}
-                  </span>
-                </div>
-              </div>
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="display-name-input"
-                  className="block font-mono text-xs font-bold uppercase text-text-ink"
-                >
-                  Your display name
-                </label>
-                <input
-                  id="display-name-input"
-                  type="text"
-                  required
-                  minLength={1}
-                  maxLength={24}
-                  value={guestName}
-                  onChange={(e) => setGuestName(e.target.value)}
-                  placeholder="Sam"
-                  className="w-full bg-bg-base border-2 border-text-ink rounded-none px-3.5 py-2.5 font-mono text-xs text-text-primary placeholder:text-text-secondary focus:border-accent-now"
-                />
-              </div>
-              {error && <p className="font-mono text-xs text-accent-hot font-bold">{error}</p>}
-              <button
-                type="submit"
-                className="w-full py-3 rounded-full bg-accent-now text-on-accent-now border-2 border-text-ink font-mono text-xs font-bold uppercase shadow-[2px_2px_0px_#191815] hover:opacity-90"
-              >
-                Join room
-              </button>
-              <p className="font-mono text-xs text-text-ink">
-                Temporary guest session. Your name is cleared when the room ends.
-              </p>
-            </form>
-          ) : (
-            <p className="font-mono text-xs text-text-ink">LOADING ROOM PREVIEW...</p>
-          )}
-        </main>
-      ) : (
-        <main className="grid grid-cols-1 md:grid-cols-12 gap-8 items-start">
-          <div className="md:col-span-7 flex flex-col gap-5">
-            <span className="inline-block self-start px-3 py-1 bg-bg-cream text-text-ink font-mono text-xs font-bold border-2 border-text-ink">
-              OPEN-SOURCE AUDIO · NO LOGIN FOR GUESTS
+  // Join Room Screen (when ?invite=... is present)
+  if (inviteParam) {
+    return (
+      <div className="min-h-screen flex flex-col justify-between max-w-md mx-auto px-4 py-6">
+        <header className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={() => {
+              setInviteParam(null);
+              window.history.replaceState({}, '', '/');
+            }}
+            aria-label="AUX Home"
+          >
+            <CassetteLogo />
+          </button>
+          {preview && (
+            <span className="px-3 py-1 rounded-full bg-bg-raised border border-line-subtle font-mono text-xs font-bold text-state-success uppercase">
+              {preview.participant_count} IN SYNC
             </span>
-            <h1 className="font-display text-4xl sm:text-5xl leading-tight uppercase">
-              PASS THE AUX. HEAR IT TOGETHER.
-            </h1>
-            <p className="text-text-secondary text-base max-w-xl">
-              Create a shared listening room, drop tracks from Audius, vote the queue up or down,
-              and stay locked in sync down to the millisecond.
-            </p>
-          </div>
+          )}
+        </header>
 
-          <div className="md:col-span-5 border-2 border-text-primary bg-bg-raised p-6 shadow-[4px_4px_0px_#E8A24A]">
-            {!user ? (
-              <form onSubmit={handleMagicLink} className="flex flex-col gap-4">
-                <h2 className="font-display text-xl uppercase">HOST SIGN IN</h2>
-                <label className="flex flex-col gap-1">
-                  <span className="font-mono text-xs font-bold">EMAIL</span>
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
-                    className="px-3 py-2 bg-bg-base border-2 border-line-subtle text-text-primary"
-                  />
-                </label>
-                <label className="flex flex-col gap-1">
-                  <span className="font-mono text-xs font-bold">DISPLAY NAME (OPTIONAL)</span>
-                  <input
-                    type="text"
-                    maxLength={24}
-                    value={hostName}
-                    onChange={(e) => setHostName(e.target.value)}
-                    placeholder="DJ Host"
-                    className="px-3 py-2 bg-bg-base border-2 border-line-subtle text-text-primary"
-                  />
-                </label>
-                {authStatus && <p className="font-mono text-xs text-state-success">{authStatus}</p>}
-                {error && <p className="font-mono text-xs text-accent-hot">{error}</p>}
+        <main className="my-auto py-6">
+          <section className="bg-bg-cream text-text-ink border-[3px] border-text-ink rounded-lg p-6 shadow-[5px_5px_0px_#38342C]">
+            {previewError ? (
+              <>
+                <h1 className="font-display text-[26px] uppercase mb-2">Invalid Link</h1>
+                <p className="text-sm mb-4">{previewError}</p>
                 <button
-                  type="submit"
-                  className="py-3 bg-bg-cream text-text-ink font-mono text-xs font-bold border-2 border-text-ink shadow-[3px_3px_0px_#E5532D]"
+                  type="button"
+                  onClick={() => {
+                    setInviteParam(null);
+                    window.history.replaceState({}, '', '/');
+                  }}
+                  className="px-5 py-2.5 rounded-full bg-accent-now text-on-accent-now font-mono text-xs font-bold border-2 border-text-ink shadow-[2px_2px_0px_#191815]"
                 >
-                  SEND MAGIC LINK
+                  GO HOME
                 </button>
-              </form>
-            ) : (
-              <form onSubmit={handleCreateRoom} className="flex flex-col gap-4">
-                <h2 className="font-display text-xl uppercase">START A ROOM</h2>
-                <label className="flex flex-col gap-1">
-                  <span className="font-mono text-xs font-bold">ROOM NAME</span>
+              </>
+            ) : preview ? (
+              <form onSubmit={handleJoinRoom} className="flex flex-col gap-5">
+                <div className="space-y-2 border-b-2 border-text-ink pb-4">
+                  <span className="font-mono text-xs font-bold uppercase text-text-ink">
+                    INVITE TO ROOM
+                  </span>
+                  <h1 className="font-display text-[26px] leading-[30px] text-text-ink truncate">
+                    {preview.name}
+                  </h1>
+                  <div className="flex items-center gap-2 pt-1">
+                    <span className="w-7 h-7 rounded-full bg-accent-now text-on-accent-now border border-text-ink font-mono text-xs font-bold flex items-center justify-center">
+                      {preview.name.charAt(0).toUpperCase()}
+                    </span>
+                    <span className="font-body text-sm text-text-ink">
+                      {preview.participant_count} listening · {preview.status}
+                    </span>
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="display-name-input"
+                    className="block font-mono text-xs font-bold uppercase text-text-ink"
+                  >
+                    Your display name
+                  </label>
                   <input
+                    id="display-name-input"
                     type="text"
                     required
                     minLength={1}
-                    maxLength={120}
-                    value={roomName}
-                    onChange={(e) => setRoomName(e.target.value)}
-                    className="px-3 py-2 bg-bg-base border-2 border-line-subtle text-text-primary"
+                    maxLength={24}
+                    value={guestName}
+                    onChange={(e) => setGuestName(e.target.value)}
+                    placeholder="Sam"
+                    className="w-full bg-bg-base border-2 border-text-ink rounded-none px-3.5 py-2.5 font-mono text-xs text-text-primary placeholder:text-text-secondary focus:border-accent-now"
                   />
-                </label>
-                {error && <p className="font-mono text-xs text-accent-hot">{error}</p>}
+                </div>
+                {error && <p className="font-mono text-xs text-accent-hot font-bold">{error}</p>}
                 <button
                   type="submit"
-                  className="py-3 bg-primary text-on-primary font-mono text-xs font-bold border-2 border-text-ink shadow-[3px_3px_0px_#E9D2AF]"
+                  className="w-full py-3 rounded-full bg-accent-now text-on-accent-now border-2 border-text-ink font-mono text-xs font-bold uppercase shadow-[2px_2px_0px_#191815] hover:opacity-90"
                 >
-                  CREATE LISTENING ROOM
+                  Join room
                 </button>
+                <p className="font-mono text-xs text-text-ink">
+                  Temporary guest session. Your name is cleared when the room ends.
+                </p>
               </form>
+            ) : (
+              <p className="font-mono text-xs text-text-ink">LOADING ROOM PREVIEW...</p>
             )}
-          </div>
+          </section>
         </main>
-      )}
+        <div />
+      </div>
+    );
+  }
+
+  // Landing Page matching Stitch landing_page/code.html
+  return (
+    <div id="top" className="min-h-screen flex flex-col">
+      {/* BAND 1: Symmetrical Pill Nav + Refined Hero */}
+      <section className="bg-bg-base border-b-2 border-line-subtle">
+        <div className="max-w-6xl mx-auto px-6 pt-6 pb-12 space-y-8">
+          <header className="flex flex-wrap items-center justify-between gap-4">
+            <nav aria-label="Primary" className="flex items-center gap-2">
+              <a
+                href="#deck"
+                className="px-4 py-1.5 rounded-full bg-bg-cream text-text-ink border-2 border-text-ink shadow-[2px_2px_0px_#38342C] font-mono text-xs font-bold uppercase hover:bg-accent-now transition-colors"
+              >
+                Live Deck
+              </a>
+              <a
+                href="#story"
+                className="hidden sm:inline-flex px-4 py-1.5 rounded-full bg-bg-raised text-text-primary border-2 border-line-subtle font-mono text-xs font-bold uppercase hover:border-text-primary transition-colors"
+              >
+                About
+              </a>
+            </nav>
+
+            <a href="#top" aria-label="AUX Home">
+              <CassetteLogo />
+            </a>
+
+            <div className="flex items-center gap-2">
+              {user ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setAuthModalOpen(true)}
+                    className="hidden sm:inline-flex px-4 py-1.5 rounded-full bg-bg-raised text-text-primary border-2 border-line-subtle font-mono text-xs font-bold uppercase hover:border-text-primary"
+                  >
+                    New Room
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.logout();
+                      setUser(null);
+                    }}
+                    className="px-4 py-1.5 rounded-full bg-bg-cream text-text-ink border-2 border-text-ink shadow-[2px_2px_0px_#38342C] font-mono text-xs font-bold uppercase hover:bg-accent-now"
+                  >
+                    Sign out
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setAuthModalOpen(true)}
+                  className="px-4 py-1.5 rounded-full bg-bg-cream text-text-ink border-2 border-text-ink shadow-[2px_2px_0px_#38342C] font-mono text-xs font-bold uppercase hover:bg-accent-now transition-colors"
+                >
+                  Sign in
+                </button>
+              )}
+            </div>
+          </header>
+
+          <main>
+            <div className="max-w-3xl mx-auto text-center space-y-6 pt-4">
+              <h1 className="font-display text-[34px] leading-[38px] sm:text-[48px] sm:leading-[50px] tracking-[-1.2px] text-text-primary">
+                Pull up a chair. Queue something good.
+              </h1>
+
+              <p className="font-body text-sm sm:text-base text-text-secondary max-w-xl mx-auto">
+                Start a room, drop a link in the group chat, and hear the exact same bar at the
+                exact same moment.
+              </p>
+
+              <div className="flex flex-col items-center gap-4 pt-1">
+                <div className="flex flex-wrap items-center justify-center gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setAuthModalOpen(true)}
+                    className="px-7 py-3 rounded-full bg-accent-now text-on-primary border-2 border-text-primary font-mono text-xs font-bold uppercase tracking-wider shadow-[3px_3px_0px_#E9D2AF] hover:bg-bg-cream hover:text-text-ink transition-colors"
+                  >
+                    {user ? 'Create a room' : 'Start a room'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowLinkInput((s) => !s)}
+                    className="px-6 py-3 rounded-full bg-bg-raised text-text-primary border-2 border-line-subtle font-mono text-xs font-bold uppercase tracking-wider hover:bg-bg-hover hover:border-text-primary transition-colors"
+                  >
+                    I have a link
+                  </button>
+                </div>
+
+                {showLinkInput && (
+                  <form
+                    onSubmit={handlePasteJoin}
+                    className="w-full max-w-md bg-bg-raised border-2 border-line-subtle p-2 rounded-md flex items-center gap-2"
+                  >
+                    <label htmlFor="invite-link-input" className="sr-only">
+                      Paste room invite link
+                    </label>
+                    <input
+                      id="invite-link-input"
+                      type="text"
+                      value={pasteLink}
+                      onChange={(e) => setPasteLink(e.target.value)}
+                      placeholder="Paste invite link or token..."
+                      className="flex-1 bg-bg-base border border-line-subtle px-3 py-2 font-mono text-xs text-text-primary placeholder:text-text-secondary focus:border-accent-now"
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-2 bg-accent-hot text-on-primary font-mono text-xs font-bold uppercase hover:opacity-90 shrink-0"
+                    >
+                      Join
+                    </button>
+                  </form>
+                )}
+              </div>
+            </div>
+          </main>
+        </div>
+      </section>
+
+      {/* BAND 2: Cream Hardware Console Showcase */}
+      <section id="deck" className="bg-bg-cream text-text-ink border-b-2 border-text-ink py-12">
+        <div className="max-w-5xl mx-auto px-6 space-y-6">
+          <div className="text-center space-y-1">
+            <h2 className="font-display text-[26px] leading-[30px] text-text-ink uppercase">
+              LATE NIGHT TAPE · DECK 04
+            </h2>
+            <p className="font-body text-sm text-text-ink">Six friends listening in sync</p>
+          </div>
+
+          <div className="bg-bg-raised border-[3px] border-text-ink rounded-lg p-6 shadow-[6px_6px_0px_#191815] grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+            <div className="md:col-span-2 flex md:flex-col items-center justify-center gap-4">
+              <div className="flex md:flex-col items-center gap-2">
+                <span className="w-10 h-10 rounded-full bg-accent-hot text-on-primary border-2 border-text-primary font-mono text-xs font-bold flex items-center justify-center shadow-[2px_2px_0px_#E9D2AF]">
+                  ◄
+                </span>
+                <span className="font-mono text-xs text-text-secondary">PREV</span>
+              </div>
+              <div className="flex md:flex-col items-center gap-2">
+                <span className="w-10 h-10 rounded-full bg-accent-now text-on-primary border-2 border-text-primary font-mono text-xs font-bold flex items-center justify-center shadow-[2px_2px_0px_#E9D2AF]">
+                  ▶
+                </span>
+                <span className="font-mono text-xs text-accent-now">PLAY</span>
+              </div>
+            </div>
+
+            <div className="md:col-span-8 bg-bg-base border-2 border-line-subtle p-4 space-y-4">
+              <div className="flex items-center justify-between border-b border-line-subtle pb-1">
+                <span className="font-mono text-xs font-bold text-accent-now uppercase">
+                  ● IN SYNC · 6 LISTENERS
+                </span>
+                <span className="font-mono text-xs text-text-secondary tabular-nums">
+                  02:41 / 05:07
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
+                <div className="sm:col-span-5 aspect-square border border-text-primary bg-bg-raised hatch-bg flex items-center justify-center p-4 text-center">
+                  <span className="font-display text-lg text-text-primary">SIDE A · CHROME</span>
+                </div>
+                <div className="sm:col-span-7 space-y-2">
+                  <span className="inline-block px-2 py-0.5 bg-accent-hot text-on-primary font-mono text-xs font-bold uppercase">
+                    NOW PLAYING
+                  </span>
+                  <h3 className="font-title text-xl font-bold text-text-primary">
+                    Shared Queue · Real-Time Sync
+                  </h3>
+                  <p className="font-body text-sm text-text-secondary">
+                    Open-source audio streaming with NTP clock sync and sub-second drift correction
+                  </p>
+                  <div className="w-full h-2 bg-bg-raised border border-line-subtle">
+                    <div className="h-full bg-accent-now w-[53%]" />
+                  </div>
+                  <p className="font-mono text-xs text-text-secondary pt-1">
+                    Vote tracks up or down · Skip by consensus
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="md:col-span-2 flex md:flex-col items-center justify-center gap-4">
+              <div className="flex md:flex-col items-center gap-2">
+                <span className="w-10 h-10 rounded-full bg-bg-cream text-text-ink border-2 border-text-ink font-mono text-xs font-bold flex items-center justify-center">
+                  +
+                </span>
+                <span className="font-mono text-xs text-text-secondary">ADD</span>
+              </div>
+              <div className="flex md:flex-col items-center gap-2">
+                <span className="w-10 h-10 rounded-full bg-accent-hot text-on-primary border-2 border-text-primary font-mono text-xs font-bold flex items-center justify-center shadow-[2px_2px_0px_#E9D2AF]">
+                  ▲
+                </span>
+                <span className="font-mono text-xs text-accent-hot">VOTE</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* BAND 3: Editorial Story Block */}
+      <section id="story" className="bg-bg-raised py-12 flex-1">
+        <div className="max-w-5xl mx-auto px-6 grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
+          <div className="md:col-span-5 flex flex-col items-center md:items-start gap-4">
+            <div className="w-56 h-56 border-2 border-text-primary shadow-[4px_4px_0px_#E5532D] bg-bg-base hatch-bg flex flex-col items-center justify-center p-6 text-center gap-2">
+              <CassetteLogo />
+              <span className="font-mono text-[11px] text-text-secondary uppercase pt-2">
+                PASS THE AUX
+              </span>
+            </div>
+          </div>
+
+          <div className="md:col-span-7 space-y-4">
+            <span className="font-mono text-xs font-bold uppercase text-accent-now">
+              HOW IT WORKS
+            </span>
+            <h2 className="font-display text-[26px] leading-[30px] text-text-primary uppercase">
+              No screen sharing. No pressing play on three.
+            </h2>
+            <p className="font-body text-sm text-text-secondary leading-relaxed">
+              Every participant joins with one link and a display name. Search any track, preview it
+              before queuing, upvote favorites to the top, and let the room vote to skip—all
+              serialized in real time.
+            </p>
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              className="px-6 py-2.5 rounded-full bg-bg-cream text-text-ink border-2 border-text-ink font-mono text-xs font-bold uppercase shadow-[2px_2px_0px_#E5532D] hover:bg-accent-now"
+            >
+              {user ? 'Open New Room' : 'Sign in to Host'}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Host Sign-In / Create Room Modal */}
+      <ModalDialog
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        title={user ? 'Start a Room' : 'Host Sign In'}
+      >
+        {!user ? (
+          <form onSubmit={handleMagicLink} className="flex flex-col gap-4">
+            <label className="flex flex-col gap-1">
+              <span className="font-mono text-xs font-bold">EMAIL</span>
+              <input
+                type="email"
+                required
+                autoFocus
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                className="px-3 py-2.5 bg-bg-base border-2 border-line-subtle text-text-primary font-mono text-xs focus:border-accent-now"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="font-mono text-xs font-bold">DISPLAY NAME (OPTIONAL)</span>
+              <input
+                type="text"
+                maxLength={24}
+                value={hostName}
+                onChange={(e) => setHostName(e.target.value)}
+                placeholder="DJ Host"
+                className="px-3 py-2.5 bg-bg-base border-2 border-line-subtle text-text-primary font-mono text-xs focus:border-accent-now"
+              />
+            </label>
+            {authStatus && <p className="font-mono text-xs text-state-success">{authStatus}</p>}
+            {error && <p className="font-mono text-xs text-accent-hot">{error}</p>}
+            <button
+              type="submit"
+              className="py-3 rounded-full bg-bg-cream text-text-ink font-mono text-xs font-bold uppercase border-2 border-text-ink shadow-[2px_2px_0px_#E5532D] hover:bg-accent-now"
+            >
+              SEND MAGIC LINK
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleCreateRoom} className="flex flex-col gap-4">
+            <label className="flex flex-col gap-1">
+              <span className="font-mono text-xs font-bold">ROOM NAME</span>
+              <input
+                type="text"
+                required
+                autoFocus
+                minLength={1}
+                maxLength={120}
+                value={roomName}
+                onChange={(e) => setRoomName(e.target.value)}
+                className="px-3 py-2.5 bg-bg-base border-2 border-line-subtle text-text-primary font-mono text-xs focus:border-accent-now"
+              />
+            </label>
+            {error && <p className="font-mono text-xs text-accent-hot">{error}</p>}
+            <button
+              type="submit"
+              className="py-3 rounded-full bg-accent-now text-on-primary font-mono text-xs font-bold uppercase border-2 border-text-primary shadow-[2px_2px_0px_#E9D2AF]"
+            >
+              CREATE LISTENING ROOM
+            </button>
+          </form>
+        )}
+      </ModalDialog>
     </div>
   );
 }
