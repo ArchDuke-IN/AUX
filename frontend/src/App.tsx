@@ -42,6 +42,14 @@ export function App() {
     localStorage.setItem('aux_pref_reduced_motion', String(next));
   };
 
+  useEffect(() => {
+    if (reducedMotion) {
+      document.documentElement.setAttribute('data-reduced-motion', 'true');
+    } else {
+      document.documentElement.removeAttribute('data-reduced-motion');
+    }
+  }, [reducedMotion]);
+
   // Auth form
   const [email, setEmail] = useState('');
   const [hostName, setHostName] = useState('');
@@ -366,7 +374,7 @@ export function App() {
                   <button
                     type="button"
                     onClick={() => setAuthModalOpen(true)}
-                    className="px-7 py-3 rounded-full bg-accent-now text-on-primary border-2 border-text-primary font-mono text-xs font-bold uppercase tracking-wider shadow-[3px_3px_0px_#E9D2AF] hover:bg-bg-cream hover:text-text-ink transition-colors"
+                    className="aux-press px-7 py-3 rounded-full bg-accent-now text-on-primary border-2 border-text-primary font-mono text-xs font-bold uppercase tracking-wider shadow-[3px_3px_0px_#E9D2AF] hover:bg-bg-cream hover:text-text-ink"
                   >
                     {user ? 'Create a room' : 'Start a room'}
                   </button>

@@ -68,7 +68,7 @@ export function ModalDialog({ open, onClose, title, children }: ModalDialogProps
       ref={ref}
       aria-labelledby={titleId}
       closedby="any"
-      className="w-[min(92vw,540px)] max-h-[90dvh] overflow-y-auto bg-bg-raised text-text-primary border-2 border-text-primary shadow-[4px_4px_0px_#E5532D] p-0"
+      className="w-[min(92vw,540px)] max-h-[90dvh] overflow-y-auto bg-bg-raised text-text-primary border-2 border-text-primary rounded-md shadow-[6px_6px_0px_#E5532D] p-0"
     >
       <div className="flex items-center justify-between px-4 py-3 border-b-2 border-line-subtle bg-bg-base">
         <h2 id={titleId} className="font-display text-[20px] uppercase tracking-tight">
@@ -78,7 +78,7 @@ export function ModalDialog({ open, onClose, title, children }: ModalDialogProps
           type="button"
           onClick={() => ref.current?.close()}
           aria-label="Close dialog"
-          className="w-11 h-11 inline-flex items-center justify-center border-2 border-line-subtle hover:border-text-primary hover:bg-bg-hover"
+          className="aux-press w-10 h-10 rounded-full inline-flex items-center justify-center border-2 border-line-subtle hover:border-text-primary hover:bg-bg-hover"
         >
           <X className="w-5 h-5" />
         </button>

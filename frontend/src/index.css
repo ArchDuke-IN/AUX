@@ -2,7 +2,19 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
 @layer base {
+  html {
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
   body {
     background-color: #131210;
     color: #E9D2AF;
@@ -19,14 +31,90 @@
   }
 }
 
+/* Tactile hardware press & crisp hover response (Emil Kowalski micro-interaction) */
+@layer utilities {
+  .aux-press {
+    transition:
+      transform 140ms var(--ease-out-expo),
+      background-color 120ms ease-out,
+      border-color 120ms ease-out,
+      color 120ms ease-out,
+      box-shadow 140ms var(--ease-out-expo),
+      opacity 120ms ease-out;
+    will-change: transform;
+  }
+
+  .aux-press:active:not(:disabled) {
+    transform: scale(0.97) translate(1px, 1px);
+  }
+}
+
+/* Native <dialog> top-layer entrance */
 dialog:modal {
   overscroll-behavior: contain;
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  transition:
+    opacity 180ms var(--ease-out-expo),
+    transform 200ms var(--ease-out-expo),
+    overlay 180ms allow-discrete,
+    display 180ms allow-discrete;
+}
+
+@starting-style {
+  dialog:modal {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
 }
 
 dialog::backdrop {
-  background-color: rgba(19, 18, 16, 0.78);
+  background-color: rgba(19, 18, 16, 0.76);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   overflow: hidden;
   overscroll-behavior: contain;
+  opacity: 1;
+  transition:
+    opacity 180ms ease-out,
+    overlay 180ms allow-discrete,
+    display 180ms allow-discrete;
+}
+
+@starting-style {
+  dialog::backdrop {
+    opacity: 0;
+  }
+}
+
+@keyframes aux-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+@keyframes aux-track-in {
+  from {
+    opacity: 0.4;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.aux-toast-enter {
+  animation: aux-toast-in 220ms var(--ease-out-expo) both;
+}
+
+.aux-track-enter {
+  animation: aux-track-in 280ms var(--ease-out-expo) both;
 }
 
 .hatch-bg {
@@ -39,10 +127,34 @@ dialog::backdrop {
   );
 }
 
+/* Subtle dark scrollbar */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: #131210;
+}
+*::-webkit-scrollbar-thumb {
+  background: #38342C;
+  border-radius: 9999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: #6E6556;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+[data-reduced-motion="true"] *,
+[data-reduced-motion="true"] *::before,
+[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
 }

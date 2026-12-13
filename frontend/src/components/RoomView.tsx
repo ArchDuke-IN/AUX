@@ -631,7 +631,8 @@ export function RoomView({
 
             {/* Inset Dark LCD Screen */}
             <div
-              className={`bg-bg-base border-2 border-text-ink p-4 space-y-3 transition-shadow duration-300 ${
+              key={current?.track_id ?? 'empty'}
+              className={`aux-track-enter bg-bg-base border-2 border-text-ink p-4 space-y-3 transition-shadow duration-300 ${
                 snapshot.status === 'playing'
                   ? 'shadow-[inset_0_0_24px_rgba(232,162,74,0.14)]'
                   : ''
@@ -724,7 +725,7 @@ export function RoomView({
                     onClick={() =>
                       sendCommand(snapshot.status === 'playing' ? 'command.pause' : 'command.play')
                     }
-                    className="w-11 h-11 rounded-full bg-accent-now text-on-primary border-2 border-text-ink flex items-center justify-center shadow-[2px_2px_0px_#191815] hover:opacity-90"
+                    className="aux-press w-11 h-11 rounded-full bg-accent-now text-on-primary border-2 border-text-ink flex items-center justify-center shadow-[2px_2px_0px_#191815] hover:opacity-90"
                   >
                     {snapshot.status === 'playing' ? (
                       <Pause className="w-4 h-4 fill-current" />
@@ -745,7 +746,7 @@ export function RoomView({
                       playerRef.current.audio.muted = next;
                     }
                   }}
-                  className={`w-11 h-11 rounded-full border-2 border-text-ink flex items-center justify-center shadow-[2px_2px_0px_#191815] ${
+                  className={`aux-press w-11 h-11 rounded-full border-2 border-text-ink flex items-center justify-center shadow-[2px_2px_0px_#191815] ${
                     muted
                       ? 'bg-accent-hot text-on-primary'
                       : 'bg-bg-raised text-text-primary hover:bg-bg-hover'
@@ -769,7 +770,7 @@ export function RoomView({
                       showToast("You're in sync with the room.");
                     }
                   }}
-                  className="w-11 h-11 rounded-full bg-bg-raised text-text-primary border-2 border-text-ink flex items-center justify-center shadow-[2px_2px_0px_#191815] hover:bg-bg-hover"
+                  className="aux-press w-11 h-11 rounded-full bg-bg-raised text-text-primary border-2 border-text-ink flex items-center justify-center shadow-[2px_2px_0px_#191815] hover:bg-bg-hover"
                 >
                   <RefreshCw className="w-4 h-4" />
                 </button>
@@ -781,7 +782,7 @@ export function RoomView({
                   onClick={() =>
                     sendCommand('command.vote_skip', { track_id: current.track_id })
                   }
-                  className="px-4 py-2 rounded-full bg-accent-hot text-on-primary border-2 border-text-ink font-mono text-xs font-bold uppercase shadow-[2px_2px_0px_#191815] hover:opacity-90 inline-flex items-center gap-1.5"
+                  className="aux-press px-4 py-2 rounded-full bg-accent-hot text-on-primary border-2 border-text-ink font-mono text-xs font-bold uppercase shadow-[2px_2px_0px_#191815] hover:opacity-90 inline-flex items-center gap-1.5"
                 >
                   <SkipForward className="w-3.5 h-3.5" />
                   <span>
@@ -986,12 +987,12 @@ export function RoomView({
         </section>
       </main>
 
-      {/* Toast */}
+      {/* Toast (Sonner-inspired floating pill) */}
       {toast && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 right-5 left-5 sm:left-auto z-50 px-4 py-3 bg-bg-cream text-text-ink font-mono text-xs font-bold border-2 border-text-ink shadow-[3px_3px_0px_#E5532D]"
+          className="aux-toast-enter fixed bottom-6 left-1/2 z-50 px-5 py-2.5 rounded-full bg-bg-cream text-text-ink font-mono text-xs font-bold border-2 border-text-ink shadow-[0_12px_28px_rgba(0,0,0,0.45),3px_3px_0px_#E5532D] max-w-[90vw] truncate"
         >
           {toast}
         </div>
@@ -1295,7 +1296,7 @@ export function RoomView({
       <button
         type="button"
         onClick={() => setAddOpen(true)}
-        className="fixed bottom-5 right-5 z-40 lg:hidden px-5 py-3 rounded-full bg-accent-now text-on-accent-now border-2 border-text-primary font-mono text-xs font-bold uppercase tracking-wider shadow-[3px_3px_0px_#E9D2AF] inline-flex items-center gap-2 hover:bg-bg-cream hover:text-text-ink transition-colors"
+        className="aux-press fixed bottom-5 right-5 z-40 lg:hidden px-5 py-3 rounded-full bg-accent-now text-on-accent-now border-2 border-text-primary font-mono text-xs font-bold uppercase tracking-wider shadow-[3px_3px_0px_#E9D2AF] inline-flex items-center gap-2 hover:bg-bg-cream hover:text-text-ink"
       >
         <Plus className="w-4 h-4" />
         <span>Add track</span>
