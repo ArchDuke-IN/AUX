@@ -31,6 +31,9 @@ class SearchAdapter(ABC):
     @abstractmethod
     async def search_tracks(self, query: str, limit: int = 20) -> list[SearchTrackResult]: ...
 
+    async def recommended_tracks(self, limit: int = 12) -> list[SearchTrackResult]:
+        return await self.search_tracks("top hits", limit=limit)
+
 
 class StubSearchAdapter(SearchAdapter):
     """Deterministic stub provider for tests and local development."""
@@ -250,3 +253,82 @@ class AudiusSearchAdapter(SearchAdapter):
         async with httpx.AsyncClient() as client:
             host = await self._get_host(client)
             return f"{host}/v1/tracks/{provider_track_id}/stream?app_name={self.app_name}"
+
+
+class YtDlpSearchAdapter(SearchAdapter):
+    """Open-source yt-dlp search & audio stream resolver (no API key required)."""
+
+    def __init__(self) -> None:
+        self._stream_cache: dict[str, tuple[str, float]] = {}
+
+    def _run_search(self, query: str, limit: int) -> list[SearchTrackResult]:
+        import yt_dlp
+
+        ydl_opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "extract_flat": True,
+            "skip_download": True,
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(f"ytsearch{limit}:{query}", download=False)
+        entries = (info or {}).get("entries") or []
+        results: list[SearchTrackResult] = []
+        for e in entries:
+            if not e or not e.get("id"):
+                continue
+            dur_s = int(e.get("duration") or 0)
+            if dur_s <= 0:
+                continue
+            thumbs = e.get("thumbnails") or []
+            artwork = thumbs[-1].get("url") if thumbs else e.get("thumbnail")
+            results.append(
+                SearchTrackResult(
+                    source="ytdlp",
+                    provider_track_id=str(e["id"]),
+                    title=str(e.get("title") or "Untitled"),
+                    artist=str(e.get("channel") or e.get("uploader") or "YouTube"),
+                    duration_ms=dur_s * 1000,
+                    artwork_url=artwork,
+                )
+            )
+        return results[:limit]
+
+    async def search_tracks(self, query: str, limit: int = 12) -> list[SearchTrackResult]:
+        try:
+            return await asyncio.to_thread(self._run_search, query, min(limit, 20))
+        except Exception as exc:
+            raise ProviderUnavailableError(f"yt-dlp search failed: {exc}") from exc
+
+    async def recommended_tracks(self, limit: int = 12) -> list[SearchTrackResult]:
+        return await self.search_tracks("popular music official audio", limit=limit)
+
+    def _extract_stream(self, video_id: str) -> str:
+        import yt_dlp
+
+        ydl_opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "format": "bestaudio[ext=m4a]/bestaudio/best",
+            "noplaylist": True,
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(f"https://www.youtube.com/watch?v={video_id}", download=False)
+        url = (info or {}).get("url")
+        if not url:
+            raise ProviderUnavailableError(f"No audio stream found for {video_id}")
+        return str(url)
+
+    async def resolve_stream_url(self, provider_track_id: str) -> str:
+        now = time.monotonic()
+        cached = self._stream_cache.get(provider_track_id)
+        if cached and now < cached[1]:
+            return cached[0]
+        try:
+            url = await asyncio.to_thread(self._extract_stream, provider_track_id)
+        except ProviderUnavailableError:
+            raise
+        except Exception as exc:
+            raise ProviderUnavailableError(f"yt-dlp stream resolve failed: {exc}") from exc
+        self._stream_cache[provider_track_id] = (url, now + 900.0)
+        return url

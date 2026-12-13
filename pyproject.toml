@@ -23,6 +23,7 @@ dependencies = [
     "opentelemetry-instrumentation-fastapi>=0.49b0",
     "python-multipart>=0.0.17",
     "email-validator>=2.2.0",
+    "yt-dlp>=2024.12.0",
 ]
 
 [project.optional-dependencies]

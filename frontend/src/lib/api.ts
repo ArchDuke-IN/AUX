@@ -89,6 +89,9 @@ export const api = {
       `/v1/search/tracks?q=${encodeURIComponent(query)}`
     );
   },
+  recommendedTracks() {
+    return apiFetch<{ items: TrackSearchItem[]; cached: boolean }>('/v1/search/recommended');
+  },
 };
 
 export function buildWsUrl(roomId: string, token?: string | null): string {

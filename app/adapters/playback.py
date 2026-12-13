@@ -116,6 +116,7 @@ class PlaybackAdapterRegistry:
 
     def __init__(self) -> None:
         self._factories: dict[str, type[PlaybackAdapter]] = {
+            "ytdlp": AudiusMetadataAdapter,
             "audius": AudiusMetadataAdapter,
             "spotify": SpotifyMetadataAdapter,
             "stub": AudiusMetadataAdapter,

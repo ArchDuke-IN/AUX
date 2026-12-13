@@ -11,10 +11,11 @@ import {
   Settings,
   Share2,
   SkipForward,
+  Square,
   Trash2,
   Volume2,
 } from 'lucide-react';
-import { api, buildWsUrl } from '../lib/api';
+import { api, buildWsUrl, getStreamUrl } from '../lib/api';
 import {
   type ClockSample,
   computeExpectedPositionMs,
@@ -68,11 +69,15 @@ export function RoomView({
   const [shareOpen, setShareOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Search state
+  // Search & Recommended state
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<TrackSearchItem[]>([]);
+  const [recommended, setRecommended] = useState<TrackSearchItem[]>([]);
   const [searching, setSearching] = useState(false);
+  const [loadingRecommended, setLoadingRecommended] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [previewTrackId, setPreviewTrackId] = useState<string | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const [inviteToken, setInviteToken] = useState<string | null>(initialInviteToken);
 
@@ -333,6 +338,44 @@ export function RoomView({
     const me = snapshot?.presence.participants.find((p) => p.participant_id === participantId);
     return me?.role === 'host';
   }, [snapshot, participantId]);
+
+  // Load recommended tracks when Add Track modal opens; stop preview on close
+  useEffect(() => {
+    if (!addOpen) {
+      if (previewAudioRef.current) {
+        previewAudioRef.current.pause();
+        previewAudioRef.current.removeAttribute('src');
+        previewAudioRef.current = null;
+      }
+      setPreviewTrackId(null);
+      return;
+    }
+    if (recommended.length === 0 && !loadingRecommended) {
+      setLoadingRecommended(true);
+      api
+        .recommendedTracks()
+        .then((res) => setRecommended(res.items))
+        .catch(() => {})
+        .finally(() => setLoadingRecommended(false));
+    }
+  }, [addOpen, recommended.length, loadingRecommended]);
+
+  const togglePreview = (item: TrackSearchItem) => {
+    const key = `${item.source}:${item.provider_track_id}`;
+    if (previewTrackId === key) {
+      previewAudioRef.current?.pause();
+      setPreviewTrackId(null);
+      return;
+    }
+    if (!previewAudioRef.current) {
+      previewAudioRef.current = new Audio();
+    }
+    const audio = previewAudioRef.current;
+    audio.src = getStreamUrl(item.source, item.provider_track_id);
+    audio.volume = 0.7;
+    audio.play().catch(() => showToast('Could not preview this track.'));
+    setPreviewTrackId(key);
+  };
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -797,14 +840,14 @@ export function RoomView({
       )}
 
       {/* Add Track Modal */}
-      <ModalDialog open={addOpen} onClose={() => setAddOpen(false)} title="Add Track (Audius)">
+      <ModalDialog open={addOpen} onClose={() => setAddOpen(false)} title="Add Track">
         <form onSubmit={handleSearch} className="flex gap-2 mb-4">
           <input
             type="search"
             autoFocus
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search song or artist..."
+            placeholder="Search any song or artist..."
             className="flex-1 px-3 py-2.5 bg-bg-base border-2 border-line-subtle text-text-primary font-body text-sm focus:border-primary"
           />
           <button
@@ -816,33 +859,73 @@ export function RoomView({
           </button>
         </form>
         {searchError && <p className="font-mono text-xs text-accent-hot mb-3">{searchError}</p>}
-        <ul className="max-h-80 overflow-y-auto flex flex-col gap-2">
-          {searchResults.map((item) => (
-            <li
-              key={`${item.source}-${item.provider_track_id}`}
-              className="flex items-center justify-between gap-3 p-2.5 bg-bg-base border border-line-subtle"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                {item.artwork_url && (
-                  <img src={item.artwork_url} alt="" className="w-10 h-10 object-cover shrink-0" />
+
+        {(() => {
+          const showingSearch = searchQuery.trim().length > 0 && searchResults.length > 0;
+          const list = showingSearch ? searchResults : recommended;
+          const heading = showingSearch ? 'SEARCH RESULTS' : 'RECOMMENDED FOR THE DECK';
+          return (
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <span className="font-mono text-[11px] font-bold text-accent-now uppercase">
+                  {heading}
+                </span>
+                {loadingRecommended && !showingSearch && (
+                  <span className="font-mono text-[11px] text-text-secondary">LOADING...</span>
                 )}
-                <div className="min-w-0">
-                  <p className="font-title text-sm font-bold truncate">{item.title}</p>
-                  <p className="text-xs text-text-secondary truncate">
-                    {item.artist} · {formatMs(item.duration_ms)}
-                  </p>
-                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => handleAddTrack(item)}
-                className="px-3 py-2 bg-bg-cream text-text-ink font-mono text-xs font-bold border border-text-ink shrink-0"
-              >
-                + ADD
-              </button>
-            </li>
-          ))}
-        </ul>
+              <ul className="max-h-80 overflow-y-auto flex flex-col gap-2">
+                {list.map((item) => {
+                  const pKey = `${item.source}:${item.provider_track_id}`;
+                  const isPreviewing = previewTrackId === pKey;
+                  return (
+                    <li
+                      key={`${item.source}-${item.provider_track_id}`}
+                      className="flex items-center justify-between gap-2 p-2.5 bg-bg-base border border-line-subtle"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {item.artwork_url && (
+                          <img
+                            src={item.artwork_url}
+                            alt=""
+                            className="w-10 h-10 object-cover shrink-0"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-title text-sm font-bold truncate">{item.title}</p>
+                          <p className="text-xs text-text-secondary truncate">
+                            {item.artist} · {formatMs(item.duration_ms)}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          aria-label={isPreviewing ? `Stop preview ${item.title}` : `Preview ${item.title}`}
+                          onClick={() => togglePreview(item)}
+                          className={`w-9 h-9 inline-flex items-center justify-center border ${
+                            isPreviewing
+                              ? 'border-accent-now text-accent-now bg-bg-hover'
+                              : 'border-line-subtle text-text-secondary hover:border-text-primary'
+                          }`}
+                        >
+                          {isPreviewing ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAddTrack(item)}
+                          className="px-3 py-2 bg-bg-cream text-text-ink font-mono text-xs font-bold border border-text-ink"
+                        >
+                          + ADD
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          );
+        })()}
       </ModalDialog>
 
       {/* Share Modal */}

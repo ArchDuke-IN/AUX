@@ -3,7 +3,12 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import RedirectResponse
 
-from app.adapters.search import AudiusSearchAdapter, ProviderUnavailableError, SearchAdapter
+from app.adapters.search import (
+    AudiusSearchAdapter,
+    ProviderUnavailableError,
+    SearchAdapter,
+    YtDlpSearchAdapter,
+)
 from app.api.deps import get_coord, get_search_adapter
 from app.infra.redis_coord import RedisCoordinator
 from app.schemas.rest import TrackSearchItem, TrackSearchResponse
@@ -51,6 +56,46 @@ async def search_tracks(
     return TrackSearchResponse(items=items, cached=False)
 
 
+@router.get("/search/recommended", response_model=TrackSearchResponse)
+async def recommended_tracks(
+    limit: int = Query(default=10, ge=1, le=20),
+    coord: RedisCoordinator = Depends(get_coord),
+    adapter: SearchAdapter = Depends(get_search_adapter),
+) -> TrackSearchResponse:
+    """Return recommended tracks before the user types a search query."""
+    cache_key = f"__recommended__:{limit}"
+    cached = await coord.get_cached_search(cache_key)
+    if cached is not None:
+        return TrackSearchResponse(
+            items=[TrackSearchItem(**item) for item in cached],
+            cached=True,
+        )
+
+    try:
+        results = await adapter.recommended_tracks(limit=limit)
+    except ProviderUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={"code": "PROVIDER_UNAVAILABLE", "message": str(exc)},
+        ) from exc
+
+    items = [
+        TrackSearchItem(
+            source=r.source,
+            provider_track_id=r.provider_track_id,
+            title=r.title,
+            artist=r.artist,
+            duration_ms=r.duration_ms,
+            artwork_url=r.artwork_url,
+        )
+        for r in results
+    ]
+    await coord.set_cached_search(
+        cache_key, [item.model_dump(mode="json") for item in items], ttl_s=120
+    )
+    return TrackSearchResponse(items=items, cached=False)
+
+
 @router.get("/stream/{source}/{provider_track_id}")
 async def stream_track(
     source: str,
@@ -58,6 +103,16 @@ async def stream_track(
     adapter: SearchAdapter = Depends(get_search_adapter),
 ) -> RedirectResponse:
     """Resolve open-source audio stream URL for HTML5 <audio> playback."""
+    if source == "ytdlp":
+        yt = adapter if isinstance(adapter, YtDlpSearchAdapter) else YtDlpSearchAdapter()
+        try:
+            url = await yt.resolve_stream_url(provider_track_id)
+        except ProviderUnavailableError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={"code": "PROVIDER_UNAVAILABLE", "message": str(exc)},
+            ) from exc
+        return RedirectResponse(url=url, status_code=status.HTTP_302_FOUND)
     if source == "audius":
         audius = adapter if isinstance(adapter, AudiusSearchAdapter) else AudiusSearchAdapter()
         url = await audius.resolve_stream_url(provider_track_id)

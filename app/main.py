@@ -14,6 +14,7 @@ from app.adapters.search import (
     SearchAdapter,
     SpotifySearchAdapter,
     StubSearchAdapter,
+    YtDlpSearchAdapter,
 )
 from app.api.auth import router as auth_router
 from app.api.health import router as health_router
@@ -35,6 +36,8 @@ logger = logging.getLogger(__name__)
 
 
 def _build_search_adapter(settings: Settings) -> SearchAdapter:
+    if settings.music_provider == "ytdlp":
+        return YtDlpSearchAdapter()
     if settings.music_provider == "audius":
         return AudiusSearchAdapter()
     if settings.music_provider == "spotify":
@@ -64,8 +67,18 @@ def create_app(
 
         if redis_client_override is not None:
             redis_client = redis_client_override
+        elif cfg.redis_url == "memory://":
+            import fakeredis.aioredis
+
+            redis_client = fakeredis.aioredis.FakeRedis(decode_responses=False)
         else:
             redis_client = redis_from_url(cfg.redis_url, decode_responses=False)
+
+        if cfg.database_url.startswith("sqlite"):
+            from app.persistence.db import Base
+
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
 
         coord = RedisCoordinator(
             redis_client=redis_client,
