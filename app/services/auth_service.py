@@ -112,7 +112,7 @@ class AuthService:
             is_admin=bool(data.get("adm", False)),
         )
 
-    def verify_magic_link_token(self, token: str) -> tuple[str, str] | None:
+    def verify_magic_link_token(self, token: str) -> tuple[str, str, str] | None:
         try:
             data = jwt.decode(
                 token,
@@ -125,9 +125,10 @@ class AuthService:
             return None
         email = data.get("email")
         name = data.get("name") or "Host"
-        if not email:
+        jti = data.get("jti")
+        if not email or not jti:
             return None
-        return str(email), str(name)
+        return str(email), str(name), str(jti)
 
     def google_authorize_url(self, state: str) -> str:
         params = urlencode(

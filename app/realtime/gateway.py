@@ -11,6 +11,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 from pydantic import ValidationError
 
 from app.domain.errors import ErrorCode
+from app.domain.room_engine import RoomEngine
 from app.infra.rate_limiter import RateLimiter
 from app.infra.redis_coord import RedisCoordinator
 from app.infra.telemetry import ACTIVE_SOCKETS, SYNC_SPREAD_MS, get_tracer
@@ -253,17 +254,36 @@ async def room_websocket(websocket: WebSocket, room_id: str) -> None:
         room_id=room_id,
         is_host=(p_state.role.value == "host"),
     )
-    # FR-RT-02: Send full snapshot before registering socket or broadcasting any delta
+    # FR-RT-02: Mark participant connected before snapshot so snapshot reflects them,
+    # then send snapshot before registering socket so no delta precedes snapshot.
+    p_state.is_connected = True
     await websocket.send_json(actor.build_snapshot_envelope(participant_id))
     await room_manager.register_socket(conn)
-    await actor.mark_connected(participant_id, True)
+    await actor._broadcast_event(
+        ServerMessageType.DELTA_PRESENCE,
+        RoomEngine.presence_delta(actor.state),
+    )
 
     client_ip = websocket.client.host if websocket.client else None
     tracer = get_tracer()
 
     try:
         while True:
-            raw_text = await websocket.receive_text()
+            msg = await websocket.receive()
+            if msg["type"] == "websocket.disconnect":
+                break
+            raw_bytes = msg.get("bytes")
+            raw_text = msg.get("text")
+            if raw_bytes is not None:
+                if len(raw_bytes) > MAX_WS_MESSAGE_BYTES:
+                    await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                    break
+                await websocket.send_json(
+                    actor._error_envelope(None, ErrorCode.INVALID_MESSAGE, "Text frames required")
+                )
+                continue
+            if raw_text is None:
+                continue
             recv_ms = int(time.time() * 1000)
 
             # SEC-05, AT-12, AT-13: Reject messages > 16 KB and close with policy code
@@ -274,12 +294,12 @@ async def room_websocket(websocket: WebSocket, room_id: str) -> None:
             try:
                 raw_json = json.loads(raw_text)
                 env = WsEnvelope.model_validate(raw_json)
-            except (json.JSONDecodeError, ValidationError) as exc:
+            except (json.JSONDecodeError, ValidationError):
                 await websocket.send_json(
                     actor._error_envelope(
                         None,
                         ErrorCode.INVALID_MESSAGE,
-                        f"Invalid message envelope: {exc}",
+                        "Invalid message envelope",
                     )
                 )
                 continue
@@ -300,21 +320,37 @@ async def room_websocket(websocket: WebSocket, room_id: str) -> None:
             ):
                 SYNC_SPREAD_MS.observe(float(env.payload["sync_spread_ms"]))
 
-            # FR-SYNC-03: Clock ping/pong
+            # FR-SYNC-03: Clock ping/pong (rate-limited + revocation-checked)
             if env.type == ClientMessageType.CLOCK_PING.value:
+                if await room_manager.coord.is_session_revoked(claims.session_id):
+                    await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                    break
+                allowed, retry_ms = await actor.rate_limiter.check_command_limits(
+                    room_id, participant_id
+                )
+                if not allowed:
+                    await websocket.send_json(
+                        actor._error_envelope(
+                            str(env.command_id) if env.command_id else None,
+                            ErrorCode.RATE_LIMITED,
+                            "Rate limit exceeded",
+                            retry_after_ms=retry_ms,
+                        )
+                    )
+                    continue
                 model_cls = COMMAND_PAYLOAD_MODELS[ClientMessageType.CLOCK_PING]
                 try:
                     ping_data = model_cls.model_validate(env.payload)
-                except ValidationError as exc:
+                except ValidationError:
                     await websocket.send_json(
                         actor._error_envelope(
                             str(env.command_id) if env.command_id else None,
                             ErrorCode.INVALID_MESSAGE,
-                            f"Invalid clock.ping payload: {exc}",
+                            "Invalid clock.ping payload",
                         )
                     )
                     continue
-                send_ms = int(time.time() * 1000)
+                send_ms = max(recv_ms, int(time.time() * 1000))
                 await websocket.send_json(
                     {
                         "v": 1,
@@ -387,4 +423,10 @@ async def room_websocket(websocket: WebSocket, room_id: str) -> None:
         pass
     finally:
         await room_manager.unregister_socket(conn)
-        await actor.mark_connected(participant_id, False)
+        remaining = [
+            c
+            for c in room_manager._sockets.get(room_id, [])
+            if c.participant_id == participant_id
+        ]
+        if not remaining:
+            await actor.mark_connected(participant_id, False)

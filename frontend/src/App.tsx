@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { CassetteLogo } from './components/CassetteLogo';
 import { ModalDialog } from './components/ModalDialog';
 import { RoomView } from './components/RoomView';
@@ -129,6 +129,12 @@ export function App() {
     setInviteParam(token);
   };
 
+  const handleLeave = useCallback(() => {
+    setActiveRoom(null);
+    setInviteParam(null);
+    window.history.replaceState({}, '', '/');
+  }, []);
+
   if (activeRoom) {
     return (
       <RoomView
@@ -136,11 +142,7 @@ export function App() {
         participantId={activeRoom.participantId}
         sessionToken={activeRoom.sessionToken}
         initialInviteToken={activeRoom.inviteToken}
-        onLeave={() => {
-          setActiveRoom(null);
-          setInviteParam(null);
-          window.history.replaceState({}, '', '/');
-        }}
+        onLeave={handleLeave}
       />
     );
   }
@@ -168,18 +170,27 @@ export function App() {
         </header>
 
         <main className="my-auto py-6">
-          <section className="bg-bg-cream text-text-ink border-[3px] border-text-ink rounded-lg p-6 shadow-[5px_5px_0px_#38342C]">
-            {previewError ? (
+          <section
+            data-surface="cream"
+            className="bg-bg-cream text-text-ink border-[3px] border-text-ink rounded-lg p-6 shadow-[5px_5px_0px_#38342C]"
+          >
+            {previewError || preview?.status === 'ended' ? (
               <>
-                <h1 className="font-display text-[26px] uppercase mb-2">Invalid Link</h1>
-                <p className="text-sm mb-4">{previewError}</p>
+                <h1 className="font-display text-[26px] uppercase mb-2">
+                  {preview?.status === 'ended' ? 'Tape Ejected' : 'Invalid Link'}
+                </h1>
+                <p className="text-sm mb-4">
+                  {preview?.status === 'ended'
+                    ? 'This listening room has ended.'
+                    : previewError}
+                </p>
                 <button
                   type="button"
                   onClick={() => {
                     setInviteParam(null);
                     window.history.replaceState({}, '', '/');
                   }}
-                  className="px-5 py-2.5 rounded-full bg-accent-now text-on-accent-now font-mono text-xs font-bold border-2 border-text-ink shadow-[2px_2px_0px_#191815]"
+                  className="px-5 py-2.5 rounded-full bg-accent-now text-on-primary font-mono text-xs font-bold border-2 border-text-ink shadow-[2px_2px_0px_#191815]"
                 >
                   GO HOME
                 </button>
@@ -221,7 +232,11 @@ export function App() {
                     className="w-full bg-bg-base border-2 border-text-ink rounded-none px-3.5 py-2.5 font-mono text-xs text-text-primary placeholder:text-text-secondary focus:border-accent-now"
                   />
                 </div>
-                {error && <p className="font-mono text-xs text-accent-hot font-bold">{error}</p>}
+                {error && (
+                <p role="alert" className="font-mono text-xs text-[#9E2A12] font-bold">
+                  {error}
+                </p>
+              )}
                 <button
                   type="submit"
                   className="w-full py-3 rounded-full bg-accent-now text-on-accent-now border-2 border-text-ink font-mono text-xs font-bold uppercase shadow-[2px_2px_0px_#191815] hover:opacity-90"

@@ -209,10 +209,10 @@ class RoomActor:
                 cached = await self.coord.get_cached_command_result(self.room_id, cmd.command_id)
                 if cached is not None:
                     return cached
-                if self.coord.redis is None:
-                    db_cached = await self.repo.get_idempotent_result(self.room_id, cmd.command_id)
-                    if db_cached is not None:
-                        return db_cached
+                db_cached = await self.repo.get_idempotent_result(self.room_id, cmd.command_id)
+                if db_cached is not None:
+                    await self.coord.cache_command_result(self.room_id, cmd.command_id, db_cached)
+                    return db_cached
 
             # 4. Execute domain mutation against a snapshot copy for rollback safety (REL-05)
             prev_state = self.state.clone()
@@ -387,76 +387,79 @@ class RoomActor:
         try:
             while self._running:
                 await asyncio.sleep(0.5)
-                ts = now_ms()
+                try:
+                    ts = now_ms()
 
-                # 1. Auto-advance on track end + 1s grace
-                if self.state.status == RoomStatus.PLAYING:
-                    prev_state = self.state.clone()
-                    res = RoomEngine.advance_if_finished(self.state, ts)
-                    if res is not None:
-                        try:
-                            await self.repo.persist_room_mutation(
-                                self.state,
-                                command_id=None,
-                                participant_id=None,
-                                command_type="system.auto_advance",
-                                payload={},
-                                result_payload={"room_version": res.room_version},
-                            )
-                            for ev_type, ev_payload in res.events:
-                                await self._broadcast_event(ev_type, ev_payload)
-                        except (SQLAlchemyError, OSError):
-                            self.state = prev_state
-
-                # 2. Presence offline grace expiration & host transfer (FR-PRES-01, FR-ROLE-01)
-                expired = [
-                    pid
-                    for pid, deadline in self._disconnect_deadlines.items()
-                    if ts >= deadline
-                ]
-                for pid in expired:
-                    self._disconnect_deadlines.pop(pid, None)
-                    p = self.state.participants.get(pid)
-                    if p and p.is_connected:
-                        p.is_connected = False
-                        transfer = RoomEngine.transfer_host_if_needed(self.state, pid)
-                        await self._broadcast_event(
-                            ServerMessageType.DELTA_PRESENCE,
-                            RoomEngine.presence_delta(self.state),
-                        )
-                        if transfer:
-                            _, evs = transfer
-                            for ev_type, ev_payload in evs:
-                                await self._broadcast_event(ev_type, ev_payload)
-
-                # 3. Inactivity pause after 10 min with zero connected participants (FR-ROOM-03)
-                connected_count = sum(
-                    1 for p in self.state.participants.values() if p.is_connected
-                )
-                if connected_count == 0:
-                    if self._last_zero_participants_ms is None:
-                        self._last_zero_participants_ms = ts
-                    elif (
-                        self.state.status == RoomStatus.PLAYING
-                        and ts - self._last_zero_participants_ms >= self.inactivity_pause_s * 1000
-                    ):
+                    # 1. Auto-advance on track end + 1s grace
+                    if self.state.status == RoomStatus.PLAYING:
                         prev_state = self.state.clone()
-                        res = RoomEngine.pause(self.state, None, now_ms=ts, system=True)
-                        try:
-                            await self.repo.persist_room_mutation(
-                                self.state,
-                                command_id=None,
-                                participant_id=None,
-                                command_type="system.inactivity_pause",
-                                payload={},
-                                result_payload={"room_version": res.room_version},
+                        res = RoomEngine.advance_if_finished(self.state, ts)
+                        if res is not None:
+                            try:
+                                await self.repo.persist_room_mutation(
+                                    self.state,
+                                    command_id=None,
+                                    participant_id=None,
+                                    command_type="system.auto_advance",
+                                    payload={},
+                                    result_payload={"room_version": res.room_version},
+                                )
+                                for ev_type, ev_payload in res.events:
+                                    await self._broadcast_event(ev_type, ev_payload)
+                            except (SQLAlchemyError, OSError):
+                                self.state = prev_state
+
+                    # 2. Presence offline grace expiration & host transfer (FR-PRES-01, FR-ROLE-01)
+                    expired = [
+                        pid
+                        for pid, deadline in self._disconnect_deadlines.items()
+                        if ts >= deadline
+                    ]
+                    for pid in expired:
+                        self._disconnect_deadlines.pop(pid, None)
+                        p = self.state.participants.get(pid)
+                        if p and p.is_connected:
+                            p.is_connected = False
+                            transfer = RoomEngine.transfer_host_if_needed(self.state, pid)
+                            await self._broadcast_event(
+                                ServerMessageType.DELTA_PRESENCE,
+                                RoomEngine.presence_delta(self.state),
                             )
-                            for ev_type, ev_payload in res.events:
-                                await self._broadcast_event(ev_type, ev_payload)
-                        except (SQLAlchemyError, OSError):
-                            self.state = prev_state
-                else:
-                    self._last_zero_participants_ms = None
+                            if transfer:
+                                _, evs = transfer
+                                for ev_type, ev_payload in evs:
+                                    await self._broadcast_event(ev_type, ev_payload)
+
+                    # 3. Inactivity pause after 10 min with zero connected participants (FR-ROOM-03)
+                    connected_count = sum(
+                        1 for p in self.state.participants.values() if p.is_connected
+                    )
+                    if connected_count == 0:
+                        if self._last_zero_participants_ms is None:
+                            self._last_zero_participants_ms = ts
+                        elif (
+                            self.state.status == RoomStatus.PLAYING
+                            and ts - self._last_zero_participants_ms >= self.inactivity_pause_s * 1000
+                        ):
+                            prev_state = self.state.clone()
+                            res = RoomEngine.pause(self.state, None, now_ms=ts, system=True)
+                            try:
+                                await self.repo.persist_room_mutation(
+                                    self.state,
+                                    command_id=None,
+                                    participant_id=None,
+                                    command_type="system.inactivity_pause",
+                                    payload={},
+                                    result_payload={"room_version": res.room_version},
+                                )
+                                for ev_type, ev_payload in res.events:
+                                    await self._broadcast_event(ev_type, ev_payload)
+                            except (SQLAlchemyError, OSError):
+                                self.state = prev_state
+                    else:
+                        self._last_zero_participants_ms = None
+                except Exception as exc:
+                    logger.exception("Error in room actor %s tick loop: %s", self.room_id, exc)
         except asyncio.CancelledError:
             pass
 

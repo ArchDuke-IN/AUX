@@ -18,6 +18,8 @@ export function ModalDialog({ open, onClose, title, children }: ModalDialogProps
 
     if (open && !dialog.open) {
       dialog.showModal();
+      const target = dialog.querySelector<HTMLElement>('[data-autofocus], input, select, textarea');
+      target?.focus();
     } else if (!open && dialog.open) {
       dialog.close();
     }
@@ -66,12 +68,12 @@ export function ModalDialog({ open, onClose, title, children }: ModalDialogProps
       ref={ref}
       aria-labelledby={titleId}
       closedby="any"
-      className="w-[min(92vw,540px)] bg-bg-raised text-text-primary border-2 border-text-primary shadow-[4px_4px_0px_#E5532D] p-0"
+      className="w-[min(92vw,540px)] max-h-[90dvh] overflow-y-auto bg-bg-raised text-text-primary border-2 border-text-primary shadow-[4px_4px_0px_#E5532D] p-0"
     >
       <div className="flex items-center justify-between px-4 py-3 border-b-2 border-line-subtle bg-bg-base">
-        <h1 id={titleId} className="font-display text-[20px] uppercase tracking-tight">
+        <h2 id={titleId} className="font-display text-[20px] uppercase tracking-tight">
           {title}
-        </h1>
+        </h2>
         <button
           type="button"
           onClick={() => ref.current?.close()}

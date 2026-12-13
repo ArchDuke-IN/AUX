@@ -95,6 +95,9 @@ class StubSearchAdapter(SearchAdapter):
             ]
         return matches[:limit]
 
+    async def recommended_tracks(self, limit: int = 12) -> list[SearchTrackResult]:
+        return self._CATALOG[:limit]
+
 
 class SpotifySearchAdapter(SearchAdapter):
     """Spotify Web API search adapter with token caching and 429 backoff (SCALE-06)."""

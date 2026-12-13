@@ -1,5 +1,7 @@
 """FastAPI dependencies for authentication, authorization, and app state."""
 
+import hmac
+
 from fastapi import Depends, HTTPException, Request, status
 
 from app.adapters.search import SearchAdapter
@@ -81,11 +83,16 @@ async def require_admin(
     request: Request,
     settings: Settings = Depends(get_settings_dep),
     auth_service: AuthService = Depends(get_auth_service),
+    coord: RedisCoordinator = Depends(get_coord),
     repo: RoomRepository = Depends(get_repo),
 ) -> None:
     """Internal admin role check (OPS-05, OPS-06)."""
     api_key = request.headers.get("x-admin-key")
-    if api_key and api_key == settings.admin_api_key:
+    if (
+        api_key
+        and settings.admin_api_key
+        and hmac.compare_digest(api_key, settings.admin_api_key)
+    ):
         return
 
     token = request.cookies.get("aux_session")
@@ -96,6 +103,12 @@ async def require_admin(
     if token:
         claims = auth_service.verify_token(token, expected_type="host")
         if claims and claims.user_id:
+            if await coord.is_session_revoked(claims.session_id) or await repo.is_session_revoked_db(
+                claims.session_id
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED, detail="Session revoked"
+                )
             user = await repo.get_user(claims.user_id)
             if user and user.is_admin:
                 return

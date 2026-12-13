@@ -62,6 +62,7 @@ async def auth_callback(
     token: str | None = Query(default=None),
     code: str | None = Query(default=None),
     auth_service: AuthService = Depends(get_auth_service),
+    coord: RedisCoordinator = Depends(get_coord),
     repo: RoomRepository = Depends(get_repo),
     settings: Settings = Depends(get_settings_dep),
 ) -> dict:
@@ -77,7 +78,19 @@ async def auth_callback(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid or expired magic link token",
             )
-        email, display_name = verified
+        email, display_name, magic_jti = verified
+        if await coord.is_session_revoked(magic_jti) or await repo.is_session_revoked_db(magic_jti):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Magic link token already used",
+            )
+        await coord.revoke_session(magic_jti, ttl_seconds=900)
+        await repo.record_revocation(
+            session_id=magic_jti,
+            room_id=None,
+            reason="magic_link_consumed",
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+        )
         provider = "magic_link"
     elif code:
         oauth_info = await auth_service.exchange_google_code(code)

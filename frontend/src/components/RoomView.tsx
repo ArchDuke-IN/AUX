@@ -57,7 +57,9 @@ export function RoomView({
   onLeave,
 }: RoomViewProps) {
   const [snapshot, setSnapshot] = useState<RoomSnapshot | null>(null);
-  const [connStatus, setConnStatus] = useState<'connecting' | 'connected' | 'reconnecting'>('connecting');
+  const [connStatus, setConnStatus] = useState<
+    'connecting' | 'connected' | 'reconnecting' | 'rejected'
+  >('connecting');
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [positionMs, setPositionMs] = useState(0);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
@@ -75,12 +77,15 @@ export function RoomView({
   // Search & Recommended state
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<TrackSearchItem[]>([]);
+  const [hasSearched, setHasSearched] = useState(false);
   const [recommended, setRecommended] = useState<TrackSearchItem[]>([]);
   const [searching, setSearching] = useState(false);
   const [loadingRecommended, setLoadingRecommended] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [previewTrackId, setPreviewTrackId] = useState<string | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const hasFetchedRecommendedRef = useRef(false);
+  const roomEndedRef = useRef(false);
 
   const [inviteToken, setInviteToken] = useState<string | null>(initialInviteToken);
 
@@ -89,10 +94,14 @@ export function RoomView({
   const clockSamplesRef = useRef<ClockSample[]>([]);
   const versionRef = useRef(0);
   const reconnectAttemptRef = useRef(0);
+  const toastTimerRef = useRef<number | null>(null);
+  const onLeaveRef = useRef(onLeave);
+  onLeaveRef.current = onLeave;
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
-    window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3500);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3500);
   }, []);
 
   const sendCommand = useCallback(
@@ -265,7 +274,19 @@ export function RoomView({
         }
 
         if (msg.type === 'event.room_ended') {
-          setSnapshot((prev) => (prev ? { ...prev, status: 'ended' } : prev));
+          roomEndedRef.current = true;
+          setSnapshot((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  status: 'ended',
+                  current_track: null,
+                  playback: { ...prev.playback, state: 'ended', track_id: null },
+                }
+              : prev
+          );
+          playerRef.current?.destroy();
+          previewAudioRef.current?.pause();
           showToast('Room ended by host.');
           return;
         }
@@ -273,8 +294,10 @@ export function RoomView({
         if (msg.type === 'event.session_revoked') {
           const targetId = msg.payload.participant_id;
           if (targetId === participantId) {
+            roomEndedRef.current = true;
+            playerRef.current?.destroy();
             showToast('You were removed from the room.');
-            onLeave();
+            onLeaveRef.current();
           }
           return;
         }
@@ -286,8 +309,12 @@ export function RoomView({
         }
       };
 
-      ws.onclose = () => {
-        if (cancelled) return;
+      ws.onclose = (ev) => {
+        if (cancelled || roomEndedRef.current) return;
+        if (ev.code === 1008) {
+          setConnStatus('rejected');
+          return;
+        }
         setConnStatus('reconnecting');
         const exp = Math.min(30_000, 500 * Math.pow(2, reconnectAttemptRef.current));
         const jitter = Math.random() * exp;
@@ -302,7 +329,7 @@ export function RoomView({
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       wsRef.current?.close();
     };
-  }, [roomId, sessionToken, participantId, onLeave, showToast]);
+  }, [roomId, sessionToken, participantId, showToast]);
 
   // Sync audio player & UI progress timer
   useEffect(() => {
@@ -353,15 +380,24 @@ export function RoomView({
       setPreviewTrackId(null);
       return;
     }
-    if (recommended.length === 0 && !loadingRecommended) {
+    if (!hasFetchedRecommendedRef.current) {
+      hasFetchedRecommendedRef.current = true;
       setLoadingRecommended(true);
       api
         .recommendedTracks()
         .then((res) => setRecommended(res.items))
-        .catch(() => {})
+        .catch((err) =>
+          setSearchError(err instanceof Error ? err.message : 'Failed to load recommendations')
+        )
         .finally(() => setLoadingRecommended(false));
     }
-  }, [addOpen, recommended.length, loadingRecommended]);
+  }, [addOpen]);
+
+  useEffect(() => {
+    return () => {
+      previewAudioRef.current?.pause();
+    };
+  }, []);
 
   const togglePreview = (item: TrackSearchItem) => {
     const key = `${item.source}:${item.provider_track_id}`;
@@ -376,14 +412,24 @@ export function RoomView({
     const audio = previewAudioRef.current;
     audio.src = getStreamUrl(item.source, item.provider_track_id);
     audio.volume = 0.7;
-    audio.play().catch(() => showToast('Could not preview this track.'));
-    setPreviewTrackId(key);
+    audio
+      .play()
+      .then(() => setPreviewTrackId(key))
+      .catch(() => {
+        setPreviewTrackId(null);
+        showToast('Could not preview this track.');
+      });
   };
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!searchQuery.trim()) return;
+    if (!searchQuery.trim()) {
+      setHasSearched(false);
+      setSearchResults([]);
+      return;
+    }
     setSearching(true);
+    setHasSearched(true);
     setSearchError(null);
     try {
       const res = await api.searchTracks(searchQuery.trim());
@@ -408,13 +454,41 @@ export function RoomView({
   };
 
   const handleUnlockAudio = async () => {
-    if (await playerRef.current?.unlockAutoplay()) {
+    if (
+      await playerRef.current?.unlockAutoplay(
+        snapshot?.current_track ?? null,
+        snapshot?.playback ?? null,
+        clockOffsetMs
+      )
+    ) {
       setAutoplayBlocked(false);
       showToast("You're in sync with the room.");
     }
   };
 
   const inviteUrl = inviteToken ? `${window.location.origin}/?invite=${inviteToken}` : '';
+
+  if (connStatus === 'rejected') {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-6 p-6 text-center">
+        <CassetteLogo />
+        <div
+          data-surface="cream"
+          className="max-w-md border-[3px] border-text-ink bg-bg-cream text-text-ink rounded-lg p-6 shadow-[5px_5px_0px_#E5532D]"
+        >
+          <h1 className="font-display text-2xl uppercase mb-2">Session Unavailable</h1>
+          <p className="text-sm mb-6">Your room session expired or was revoked.</p>
+          <button
+            type="button"
+            onClick={onLeave}
+            className="px-5 py-2.5 rounded-full bg-accent-now text-on-primary font-mono text-xs font-bold border-2 border-text-ink shadow-[2px_2px_0px_#191815]"
+          >
+            BACK TO HOME
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!snapshot) {
     return (
@@ -520,7 +594,10 @@ export function RoomView({
       <main className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start flex-1">
         {/* Left Column: Portable Cassette Console (Cream Housing + Dark LCD Screen) */}
         <section className="lg:col-span-5 flex flex-col gap-4">
-          <div className="bg-bg-cream text-text-ink border-[3px] border-text-ink rounded-lg p-6 space-y-4 shadow-[6px_6px_0px_#38342C]">
+          <div
+            data-surface="cream"
+            className="bg-bg-cream text-text-ink border-[3px] border-text-ink rounded-lg p-6 space-y-4 shadow-[6px_6px_0px_#38342C]"
+          >
             <div className="flex items-center justify-between border-b-2 border-text-ink pb-1">
               <span className="font-mono text-xs font-bold uppercase">
                 {snapshot.status === 'playing'
@@ -537,6 +614,7 @@ export function RoomView({
                 )}
                 <button
                   type="button"
+                  aria-pressed={vinylMode}
                   onClick={() => setVinylMode((v) => !v)}
                   title="Toggle Vinyl Mode"
                   className={`px-2 py-0.5 font-mono text-[10px] font-bold border border-text-ink ${
@@ -608,22 +686,19 @@ export function RoomView({
                   <HardwareVuMeter isPlaying={snapshot.status === 'playing'} />
 
                   <div className="space-y-1.5">
-                    <div
-                      className="w-full h-2.5 bg-bg-raised border border-line-subtle overflow-hidden cursor-pointer"
-                      onClick={(e) => {
-                        if (!isHost || !current) return;
-                        const rect = e.currentTarget.getBoundingClientRect();
-                        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                        sendCommand('command.seek', {
-                          position_ms: Math.floor(ratio * current.duration_ms),
-                        });
+                    <input
+                      type="range"
+                      aria-label="Seek track position"
+                      min={0}
+                      max={Math.max(1, current.duration_ms)}
+                      value={Math.min(positionMs, current.duration_ms)}
+                      disabled={!isHost}
+                      onChange={(e) => {
+                        if (!isHost) return;
+                        sendCommand('command.seek', { position_ms: Number(e.target.value) });
                       }}
-                    >
-                      <div
-                        className="h-full bg-accent-now transition-all duration-300"
-                        style={{ width: `${progressPct}%` }}
-                      />
-                    </div>
+                      className="w-full h-3 accent-accent-now cursor-pointer disabled:cursor-default"
+                    />
                     <div className="flex items-center justify-between font-mono text-xs tabular-nums text-text-secondary">
                       <span className="text-accent-now">{formatMs(positionMs)}</span>
                       <span className="text-[10px] tracking-wider uppercase">
@@ -753,7 +828,7 @@ export function RoomView({
             <div className="flex items-center gap-2">
               <h2 className="font-display text-[26px] leading-[30px] text-text-primary">Up Next</h2>
               <span className="px-3 py-0.5 rounded-full bg-bg-raised border border-line-subtle font-mono text-xs font-bold text-text-secondary">
-                {snapshot.queued.length} TRACKS
+                {snapshot.queued.length} {snapshot.queued.length === 1 ? 'TRACK' : 'TRACKS'}
               </span>
             </div>
 
@@ -910,7 +985,11 @@ export function RoomView({
 
       {/* Toast */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 px-4 py-3 bg-bg-cream text-text-ink font-mono text-xs font-bold border-2 border-text-ink shadow-[3px_3px_0px_#E5532D]">
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 left-5 sm:left-auto z-50 px-4 py-3 bg-bg-cream text-text-ink font-mono text-xs font-bold border-2 border-text-ink shadow-[3px_3px_0px_#E5532D]"
+        >
           {toast}
         </div>
       )}
@@ -920,11 +999,15 @@ export function RoomView({
         <form onSubmit={handleSearch} className="flex gap-2 mb-4">
           <input
             type="search"
-            autoFocus
+            aria-label="Search any song or artist"
+            data-autofocus
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              if (!e.target.value.trim()) setHasSearched(false);
+            }}
             placeholder="Search any song or artist..."
-            className="flex-1 px-3 py-2.5 bg-bg-base border-2 border-line-subtle text-text-primary font-body text-sm focus:border-primary"
+            className="flex-1 min-w-0 px-3 py-2.5 bg-bg-base border-2 border-[#6E6556] text-text-primary font-body text-sm focus:border-primary"
           />
           <button
             type="submit"
@@ -934,12 +1017,20 @@ export function RoomView({
             {searching ? '...' : 'SEARCH'}
           </button>
         </form>
-        {searchError && <p className="font-mono text-xs text-accent-hot mb-3">{searchError}</p>}
+        {searchError && (
+          <p role="alert" className="font-mono text-xs text-accent-hot mb-3">
+            {searchError}
+          </p>
+        )}
 
         {(() => {
-          const showingSearch = searchQuery.trim().length > 0 && searchResults.length > 0;
+          const showingSearch = hasSearched && searchQuery.trim().length > 0;
           const list = showingSearch ? searchResults : recommended;
           const heading = showingSearch ? 'SEARCH RESULTS' : 'RECOMMENDED FOR THE DECK';
+          const queuedIds = new Set([
+            ...(current ? [`${current.source}:${current.provider_track_id}`] : []),
+            ...snapshot.queued.map((q) => `${q.source}:${q.provider_track_id}`),
+          ]);
           return (
             <div>
               <div className="flex items-center justify-between mb-2">
@@ -950,55 +1041,72 @@ export function RoomView({
                   <span className="font-mono text-[11px] text-text-secondary">LOADING...</span>
                 )}
               </div>
-              <ul className="max-h-80 overflow-y-auto flex flex-col gap-2">
-                {list.map((item) => {
-                  const pKey = `${item.source}:${item.provider_track_id}`;
-                  const isPreviewing = previewTrackId === pKey;
-                  return (
-                    <li
-                      key={`${item.source}-${item.provider_track_id}`}
-                      className="flex items-center justify-between gap-2 p-2.5 bg-bg-base border border-line-subtle"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        {item.artwork_url && (
-                          <img
-                            src={item.artwork_url}
-                            alt=""
-                            className="w-10 h-10 object-cover shrink-0"
-                          />
-                        )}
-                        <div className="min-w-0">
-                          <p className="font-title text-sm font-bold truncate">{item.title}</p>
-                          <p className="text-xs text-text-secondary truncate">
-                            {item.artist} · {formatMs(item.duration_ms)}
-                          </p>
+              {list.length === 0 && !loadingRecommended && !searching ? (
+                <p className="py-6 text-center font-mono text-xs text-text-secondary">
+                  {showingSearch ? 'No tracks matched your search.' : 'No recommendations available.'}
+                </p>
+              ) : (
+                <ul className="max-h-80 overflow-y-auto flex flex-col gap-2">
+                  {list.map((item) => {
+                    const pKey = `${item.source}:${item.provider_track_id}`;
+                    const isPreviewing = previewTrackId === pKey;
+                    const alreadyQueued = queuedIds.has(pKey);
+                    return (
+                      <li
+                        key={`${item.source}-${item.provider_track_id}`}
+                        className="flex items-center justify-between gap-2 p-2.5 bg-bg-base border border-line-subtle"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {item.artwork_url && (
+                            <img
+                              src={item.artwork_url}
+                              alt=""
+                              className="w-10 h-10 object-cover shrink-0"
+                            />
+                          )}
+                          <div className="min-w-0">
+                            <p className="font-title text-sm font-bold truncate">{item.title}</p>
+                            <p className="text-xs text-text-secondary truncate">
+                              {item.artist} · {formatMs(item.duration_ms)}
+                            </p>
+                          </div>
                         </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          aria-label={isPreviewing ? `Stop preview ${item.title}` : `Preview ${item.title}`}
-                          onClick={() => togglePreview(item)}
-                          className={`w-9 h-9 inline-flex items-center justify-center border ${
-                            isPreviewing
-                              ? 'border-accent-now text-accent-now bg-bg-hover'
-                              : 'border-line-subtle text-text-secondary hover:border-text-primary'
-                          }`}
-                        >
-                          {isPreviewing ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleAddTrack(item)}
-                          className="px-3 py-2 bg-bg-cream text-text-ink font-mono text-xs font-bold border border-text-ink"
-                        >
-                          + ADD
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            aria-label={
+                              isPreviewing ? `Stop preview ${item.title}` : `Preview ${item.title}`
+                            }
+                            onClick={() => togglePreview(item)}
+                            className={`w-9 h-9 inline-flex items-center justify-center border ${
+                              isPreviewing
+                                ? 'border-accent-now text-accent-now bg-bg-hover'
+                                : 'border-line-subtle text-text-secondary hover:border-text-primary'
+                            }`}
+                          >
+                            {isPreviewing ? (
+                              <Square className="w-3.5 h-3.5" />
+                            ) : (
+                              <Play className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleAddTrack(item)}
+                            className={`px-3 py-2 font-mono text-xs font-bold border border-text-ink ${
+                              alreadyQueued
+                                ? 'bg-state-success text-on-primary'
+                                : 'bg-bg-cream text-text-ink'
+                            }`}
+                          >
+                            {alreadyQueued ? 'ADDED ✓' : '+ ADD'}
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </div>
           );
         })()}
@@ -1014,17 +1122,20 @@ export function RoomView({
             <div className="flex gap-2">
               <input
                 type="text"
+                aria-label="Room invite link"
                 readOnly
                 value={inviteUrl}
-                className="flex-1 px-3 py-2 bg-bg-base border-2 border-line-subtle font-mono text-xs"
+                className="flex-1 min-w-0 px-3 py-2 bg-bg-base border-2 border-[#6E6556] font-mono text-xs"
               />
               <button
                 type="button"
                 onClick={() => {
-                  navigator.clipboard.writeText(inviteUrl);
-                  showToast('Invite link copied.');
+                  navigator.clipboard
+                    .writeText(inviteUrl)
+                    .then(() => showToast('Invite link copied.'))
+                    .catch(() => showToast('Could not copy invite link.'));
                 }}
-                className="px-4 py-2 bg-primary text-on-primary font-mono text-xs font-bold border-2 border-text-ink inline-flex items-center gap-1"
+                className="px-4 py-2 rounded-full bg-primary text-on-primary font-mono text-xs font-bold border-2 border-text-ink inline-flex items-center gap-1"
               >
                 <Copy className="w-3.5 h-3.5" /> COPY
               </button>
