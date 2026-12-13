@@ -25,6 +25,7 @@ import {
 } from '../lib/audioPlayer';
 import type { AddMode, RoomSnapshot, TrackSearchItem, WsEnvelope } from '../types/protocol';
 import { CassetteLogo } from './CassetteLogo';
+import { CassetteTapeWindow, HardwareVuMeter } from './CassetteDeckVisuals';
 import { ModalDialog } from './ModalDialog';
 
 interface RoomViewProps {
@@ -548,14 +549,20 @@ export function RoomView({
             </div>
 
             {/* Inset Dark LCD Screen */}
-            <div className="bg-bg-base border-2 border-text-ink p-4 space-y-4">
-              <div className="aspect-square w-full border border-line-subtle overflow-hidden flex items-center justify-center">
+            <div
+              className={`bg-bg-base border-2 border-text-ink p-4 space-y-3 transition-shadow duration-300 ${
+                snapshot.status === 'playing'
+                  ? 'shadow-[inset_0_0_24px_rgba(232,162,74,0.14)]'
+                  : ''
+              }`}
+            >
+              <div className="aspect-square w-full border border-line-subtle overflow-hidden flex items-center justify-center relative">
                 {current ? (
                   current.artwork_url ? (
                     <img
                       src={current.artwork_url}
                       alt={`${current.title} cover`}
-                      className={`w-full h-full object-cover ${
+                      className={`w-full h-full object-cover transition-all duration-300 ${
                         vinylMode ? 'rounded-full scale-90 border-4 border-text-ink' : ''
                       } ${vinylMode && snapshot.status === 'playing' ? 'animate-spin' : ''}`}
                       style={vinylMode ? { animationDuration: '6s' } : undefined}
@@ -586,16 +593,23 @@ export function RoomView({
 
               {current && (
                 <>
-                  <div className="space-y-1">
+                  <div className="space-y-0.5">
                     <h1 className="font-title text-[20px] leading-[26px] font-bold text-text-primary truncate">
                       {current.title}
                     </h1>
                     <p className="font-body text-sm text-text-secondary truncate">{current.artist}</p>
                   </div>
 
+                  {/* Animated Dual-Reel Cassette Window & LED VU Meter */}
+                  <CassetteTapeWindow
+                    isPlaying={snapshot.status === 'playing'}
+                    progressPct={progressPct}
+                  />
+                  <HardwareVuMeter isPlaying={snapshot.status === 'playing'} />
+
                   <div className="space-y-1.5">
                     <div
-                      className="w-full h-2 bg-bg-raised border border-line-subtle overflow-hidden cursor-pointer"
+                      className="w-full h-2.5 bg-bg-raised border border-line-subtle overflow-hidden cursor-pointer"
                       onClick={(e) => {
                         if (!isHost || !current) return;
                         const rect = e.currentTarget.getBoundingClientRect();
@@ -612,6 +626,9 @@ export function RoomView({
                     </div>
                     <div className="flex items-center justify-between font-mono text-xs tabular-nums text-text-secondary">
                       <span className="text-accent-now">{formatMs(positionMs)}</span>
+                      <span className="text-[10px] tracking-wider uppercase">
+                        OFFSET {Math.round(clockOffsetMs)}MS · {snapshot.playback.playback_rate.toFixed(2)}X
+                      </span>
                       <span>{formatMs(current.duration_ms)}</span>
                     </div>
                   </div>
