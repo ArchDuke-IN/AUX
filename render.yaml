@@ -52,8 +52,7 @@ services:
     maxmemoryPolicy: allkeys-lru
 
 databases:
-  - type: pserv
-    name: aux-postgres
+  - name: aux-postgres
     plan: starter
     databaseName: aux
     user: aux
