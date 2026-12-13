@@ -13,7 +13,7 @@ services:
       - key: COOKIE_SAMESITE
         value: none
       - key: MUSIC_PROVIDER
-        value: ytdlp
+        value: audius
       - key: KEEPALIVE_ENABLED
         value: "true"
       - key: KEEPALIVE_INTERVAL_SECONDS
