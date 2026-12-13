@@ -1,7 +1,10 @@
 """Authentication routes: magic link, Google OAuth callback, logout, /me (SEC-02, SEC-09, PRIV-02)."""
 
+import asyncio
 import logging
+import smtplib
 from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
@@ -53,6 +56,21 @@ def _clear_host_cookie(response: Response, settings: Settings) -> None:
     )
 
 
+def _send_magic_link_email_sync(settings: Settings, to_email: str, callback_url: str) -> None:
+    msg = EmailMessage()
+    msg["Subject"] = "Sign in to AUX"
+    msg["From"] = settings.email_from
+    msg["To"] = to_email
+    msg.set_content(
+        f"Click this link to sign in to AUX (expires in 15 minutes):\n\n{callback_url}\n"
+    )
+    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=10) as smtp:
+        smtp.starttls()
+        if settings.smtp_user and settings.smtp_password:
+            smtp.login(settings.smtp_user, settings.smtp_password)
+        smtp.send_message(msg)
+
+
 @router.post("/auth/magic-link", response_model=MagicLinkResponse)
 async def request_magic_link(
     body: MagicLinkRequest,
@@ -63,11 +81,27 @@ async def request_magic_link(
         email=body.email,
         display_name=body.display_name,
     )
-    callback_url = f"{settings.base_url}/v1/auth/callback?token={token}"
-    logger.info("Magic link issued for %s", body.email)
+    frontend_cb = f"{settings.frontend_url.rstrip('/')}/?token={token}"
+    callback_url = f"{settings.base_url.rstrip('/')}/v1/auth/callback?token={token}"
+    if settings.smtp_host:
+        try:
+            await asyncio.to_thread(_send_magic_link_email_sync, settings, body.email, frontend_cb)
+        except Exception as exc:
+            logger.error("Failed to send magic link email to %s: %s", body.email, exc)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={"code": "TEMPORARILY_UNAVAILABLE", "message": "Email delivery failed."},
+            ) from exc
+        logger.info("Magic link emailed to %s", body.email)
+        return MagicLinkResponse(
+            message="Magic link sent to your email.",
+            dev_callback_url=callback_url if settings.app_env != "production" else None,
+        )
+
+    logger.info("Magic link issued for %s (SMTP not configured; returning callback URL)", body.email)
     return MagicLinkResponse(
         message="Magic link generated",
-        dev_callback_url=callback_url if settings.app_env != "production" else None,
+        dev_callback_url=callback_url,
     )
 
 
