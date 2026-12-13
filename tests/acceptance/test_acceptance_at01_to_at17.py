@@ -1,7 +1,7 @@
 """Automated Acceptance Tests AT-01 through AT-17 derived from PRD.md & spec."""
 
-from urllib.parse import parse_qs, urlparse
 import uuid
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from starlette.testclient import TestClient
@@ -67,11 +67,10 @@ def test_at03_auth_enforcement_and_room_scoping(test_app) -> None:
         room1 = _setup_room_with_host(tc, "at03@example.com")
         room2 = tc.post("/v1/rooms", json={"name": "Room 2"}).json()
         join1 = tc.post(f"/v1/rooms/{room1['invite_token']}/join", json={"display_name": "G1"}).json()
-        with pytest.raises(WebSocketDisconnect):
-            with tc.websocket_connect(
-                f"/v1/rooms/{room2['room_id']}/ws?token={join1['session_token']}"
-            ):
-                pass
+        with pytest.raises(WebSocketDisconnect), tc.websocket_connect(
+            f"/v1/rooms/{room2['room_id']}/ws?token={join1['session_token']}"
+        ):
+            pass
 
 
 def test_at04_to_at06_queue_ordering_dedupe_and_hide(test_app) -> None:

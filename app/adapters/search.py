@@ -1,10 +1,10 @@
 """Provider SearchAdapter interface, StubSearchAdapter, and SpotifySearchAdapter (SCALE-06)."""
 
-from abc import ABC, abstractmethod
 import asyncio
-from dataclasses import dataclass
 import logging
 import time
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
 
 import httpx
 

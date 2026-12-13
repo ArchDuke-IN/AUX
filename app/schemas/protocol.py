@@ -1,10 +1,10 @@
 """Versioned WebSocket protocol schemas (FR-RT-01, SEC-05)."""
 
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.domain.errors import ErrorCode
 from app.domain.models import AddMode

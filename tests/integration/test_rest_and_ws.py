@@ -1,7 +1,7 @@
 """Integration tests for REST endpoints, security headers, WebSocket protocol, and search."""
 
-from urllib.parse import parse_qs, urlparse
 import uuid
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from starlette.testclient import TestClient

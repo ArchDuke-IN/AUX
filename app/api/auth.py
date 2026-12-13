@@ -1,7 +1,7 @@
 """Authentication routes: magic link, Google OAuth callback, logout, /me (SEC-02, SEC-09, PRIV-02)."""
 
-from datetime import datetime, timedelta, timezone
 import logging
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
@@ -105,7 +105,7 @@ async def auth_callback(
             session_id=magic_jti,
             room_id=None,
             reason="magic_link_consumed",
-            expires_at=datetime.now(timezone.utc) + timedelta(minutes=15),
+            expires_at=datetime.now(UTC) + timedelta(minutes=15),
         )
         provider = "magic_link"
     elif code:
@@ -165,7 +165,7 @@ async def logout(
         session_id=claims.session_id,
         room_id=None,
         reason="logout",
-        expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+        expires_at=datetime.now(UTC) + timedelta(hours=24),
     )
     _clear_host_cookie(response, settings)
     return {"status": "logged_out"}
@@ -197,7 +197,7 @@ async def delete_me(
         session_id=claims.session_id,
         room_id=None,
         reason="account_deletion",
-        expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
+        expires_at=datetime.now(UTC) + timedelta(hours=24),
     )
     _clear_host_cookie(response, settings)
     return {"status": "deletion_scheduled", "user_id": user.id}

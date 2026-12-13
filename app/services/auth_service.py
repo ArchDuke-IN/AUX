@@ -1,10 +1,10 @@
 """Authentication, signed session tokens, Google OAuth, and magic link service (SEC-01, SEC-02, SEC-09)."""
 
-from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 import logging
-from urllib.parse import urlencode
 import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode
 
 import httpx
 import jwt
@@ -41,7 +41,7 @@ class AuthService:
         ttl_hours: int = 24,
     ) -> tuple[str, str, datetime]:
         sid = session_id or str(uuid.uuid4())
-        exp = datetime.now(timezone.utc) + timedelta(hours=ttl_hours)
+        exp = datetime.now(UTC) + timedelta(hours=ttl_hours)
         payload = {
             "jti": sid,
             "typ": "host",
@@ -49,7 +49,7 @@ class AuthService:
             "email": email,
             "adm": is_admin,
             "exp": exp,
-            "iat": datetime.now(timezone.utc),
+            "iat": datetime.now(UTC),
         }
         token = jwt.encode(payload, self.settings.jwt_secret, algorithm=self.settings.jwt_algorithm)
         return token, sid, exp
@@ -64,27 +64,27 @@ class AuthService:
     ) -> tuple[str, str, datetime]:
         """SEC-01: Room-scoped guest session token, max 24h."""
         sid = session_id or str(uuid.uuid4())
-        exp = datetime.now(timezone.utc) + timedelta(hours=min(ttl_hours, 24))
+        exp = datetime.now(UTC) + timedelta(hours=min(ttl_hours, 24))
         payload = {
             "jti": sid,
             "typ": "guest",
             "rid": room_id,
             "pid": participant_id,
             "exp": exp,
-            "iat": datetime.now(timezone.utc),
+            "iat": datetime.now(UTC),
         }
         token = jwt.encode(payload, self.settings.jwt_secret, algorithm=self.settings.jwt_algorithm)
         return token, sid, exp
 
     def issue_magic_link_token(self, *, email: str, display_name: str | None = None) -> str:
-        exp = datetime.now(timezone.utc) + timedelta(minutes=15)
+        exp = datetime.now(UTC) + timedelta(minutes=15)
         payload = {
             "jti": str(uuid.uuid4()),
             "typ": "magic_link",
             "email": email.lower(),
             "name": display_name or email.split("@")[0],
             "exp": exp,
-            "iat": datetime.now(timezone.utc),
+            "iat": datetime.now(UTC),
         }
         return jwt.encode(payload, self.settings.jwt_secret, algorithm=self.settings.jwt_algorithm)
 

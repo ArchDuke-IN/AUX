@@ -154,8 +154,9 @@ async def join_room(
     # Refresh actor state if already loaded in memory
     actor = await room_manager.get_or_load_actor(room.id)
     if actor and participant_id not in actor.state.participants:
-        from app.domain.models import ParticipantState, Role
         import time
+
+        from app.domain.models import ParticipantState, Role
 
         actor.state.participants[participant_id] = ParticipantState(
             participant_id=participant_id,

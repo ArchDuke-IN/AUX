@@ -1,8 +1,8 @@
 """Shared pytest fixtures using in-memory/temp SQLite + FakeRedis."""
 
 import fakeredis.aioredis
-from httpx import ASGITransport, AsyncClient
 import pytest
+from httpx import ASGITransport, AsyncClient
 
 from app.infra.config import Settings
 from app.main import create_app

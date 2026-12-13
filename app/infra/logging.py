@@ -1,9 +1,9 @@
 """Structured JSON logging with correlation/request IDs (OPS-01)."""
 
-from contextvars import ContextVar
 import json
 import logging
-from datetime import datetime, timezone
+from contextvars import ContextVar
+from datetime import UTC, datetime
 
 correlation_id_var: ContextVar[str | None] = ContextVar("correlation_id", default=None)
 room_id_var: ContextVar[str | None] = ContextVar("room_id", default=None)
@@ -14,7 +14,7 @@ class JsonLogFormatter(logging.Formatter):
 
     def format(self, record: logging.LogRecord) -> str:
         payload: dict = {
-            "ts": datetime.now(timezone.utc).isoformat(),
+            "ts": datetime.now(UTC).isoformat(),
             "level": record.levelname,
             "logger": record.name,
             "message": record.getMessage(),

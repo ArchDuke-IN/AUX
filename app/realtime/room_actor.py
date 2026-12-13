@@ -1,12 +1,12 @@
 """Serialized per-room actor (FR-VOTE-04, REL-03, REL-04, REL-05, SCALE-02)."""
 
 import asyncio
-import copy
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from sqlalchemy.exc import SQLAlchemyError
 

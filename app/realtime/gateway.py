@@ -1,10 +1,10 @@
 """WebSocket gateway, RoomManager, and cross-instance pub/sub fan-out."""
 
 import asyncio
-from dataclasses import dataclass
 import json
 import logging
 import time
+from dataclasses import dataclass
 from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status

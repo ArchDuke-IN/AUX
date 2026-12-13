@@ -11,7 +11,6 @@ from app.domain import (
     RoomState,
     RoomStatus,
     TrackStatus,
-    VoteValue,
 )
 
 

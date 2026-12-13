@@ -2,7 +2,6 @@
 
 import uuid
 
-import fakeredis.aioredis
 import pytest
 from redis.exceptions import RedisError
 from sqlalchemy.exc import OperationalError

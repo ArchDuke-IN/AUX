@@ -1,8 +1,8 @@
 """Background lifecycle & retention jobs (FR-ROOM-03, PRIV-01, PRIV-02, PRIV-04)."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
 import logging
+from datetime import UTC, datetime, timedelta
 
 import httpx
 from sqlalchemy import select
@@ -75,7 +75,7 @@ class LifecycleJobRunner:
 
     async def expire_inactive_rooms(self) -> int:
         """FR-ROOM-03: Expire rooms 24h after last participant leaves / last activity."""
-        cutoff = datetime.now(timezone.utc) - timedelta(seconds=self.room_expiry_seconds)
+        cutoff = datetime.now(UTC) - timedelta(seconds=self.room_expiry_seconds)
         expired_count = 0
         async with self.repo.session_factory() as session:
             res = await session.execute(
@@ -86,7 +86,7 @@ class LifecycleJobRunner:
             )
             rooms = list(res.scalars())
 
-        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        now_ms = int(datetime.now(UTC).timestamp() * 1000)
         for room in rooms:
             actor = await self.room_manager.get_or_load_actor(room.id)
             if actor is None:

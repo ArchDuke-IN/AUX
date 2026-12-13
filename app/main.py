@@ -1,8 +1,8 @@
 """FastAPI application entrypoint for AUX."""
 
-from contextlib import asynccontextmanager
 import logging
 import uuid
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware

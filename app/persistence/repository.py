@@ -1,8 +1,8 @@
 """Async repository for persisting and rehydrating AUX state (REL-03, REL-04, REL-05)."""
 
-from datetime import datetime, timedelta, timezone
 import hashlib
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -36,7 +36,7 @@ from app.persistence.models import (
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def hash_invite_token(raw_token: str) -> str:
@@ -156,151 +156,150 @@ class RoomRepository:
     ) -> None:
         """Persist state-changing command atomically before broadcast (REL-03, REL-05)."""
         now = utcnow()
-        async with self.session_factory() as session:
-            async with session.begin():
-                room = await session.get(RoomModel, state.room_id)
-                if room is None:
-                    raise ValueError(f"Room {state.room_id} not found")
+        async with self.session_factory() as session, session.begin():
+            room = await session.get(RoomModel, state.room_id)
+            if room is None:
+                raise ValueError(f"Room {state.room_id} not found")
 
-                room.status = state.status.value
-                room.room_version = state.room_version
-                room.add_mode = state.add_mode.value
-                room.skip_threshold = state.skip_threshold
-                room.hide_threshold = state.hide_threshold
-                room.host_user_id = state.host_user_id
-                room.last_activity_at = now
-                if state.ended_at_ms is not None and room.ended_at is None:
-                    room.ended_at = datetime.fromtimestamp(
-                        state.ended_at_ms / 1000.0, tz=timezone.utc
+            room.status = state.status.value
+            room.room_version = state.room_version
+            room.add_mode = state.add_mode.value
+            room.skip_threshold = state.skip_threshold
+            room.hide_threshold = state.hide_threshold
+            room.host_user_id = state.host_user_id
+            room.last_activity_at = now
+            if state.ended_at_ms is not None and room.ended_at is None:
+                room.ended_at = datetime.fromtimestamp(
+                    state.ended_at_ms / 1000.0, tz=UTC
+                )
+
+            pb = await session.get(PlaybackStateModel, state.room_id)
+            if pb is None:
+                pb = PlaybackStateModel(room_id=state.room_id)
+                session.add(pb)
+            pb.track_id = state.playback.track_id
+            pb.state = state.playback.state.value
+            pb.position_at_anchor_ms = state.playback.position_at_anchor_ms
+            pb.anchor_server_time_ms = state.playback.anchor_server_time_ms
+            pb.playback_rate = state.playback.playback_rate
+            pb.updated_at = now
+
+            # Sync queue_items and votes
+            await session.execute(
+                delete(VoteModel).where(VoteModel.room_id == state.room_id)
+            )
+            await session.execute(
+                delete(QueueItemModel).where(QueueItemModel.room_id == state.room_id)
+            )
+            for item in state.queue:
+                session.add(
+                    QueueItemModel(
+                        id=item.track_id,
+                        room_id=state.room_id,
+                        source=item.source,
+                        provider_track_id=item.provider_track_id,
+                        title=item.title,
+                        artist=item.artist,
+                        duration_ms=item.duration_ms,
+                        artwork_url=item.artwork_url,
+                        added_by_id=item.added_by_id,
+                        added_by_name=item.added_by_name,
+                        status=item.status.value,
+                        created_at_ms=item.created_at_ms,
                     )
-
-                pb = await session.get(PlaybackStateModel, state.room_id)
-                if pb is None:
-                    pb = PlaybackStateModel(room_id=state.room_id)
-                    session.add(pb)
-                pb.track_id = state.playback.track_id
-                pb.state = state.playback.state.value
-                pb.position_at_anchor_ms = state.playback.position_at_anchor_ms
-                pb.anchor_server_time_ms = state.playback.anchor_server_time_ms
-                pb.playback_rate = state.playback.playback_rate
-                pb.updated_at = now
-
-                # Sync queue_items and votes
-                await session.execute(
-                    delete(VoteModel).where(VoteModel.room_id == state.room_id)
                 )
-                await session.execute(
-                    delete(QueueItemModel).where(QueueItemModel.room_id == state.room_id)
-                )
-                for item in state.queue:
+                for pid, val in item.votes.items():
                     session.add(
-                        QueueItemModel(
-                            id=item.track_id,
-                            room_id=state.room_id,
-                            source=item.source,
-                            provider_track_id=item.provider_track_id,
-                            title=item.title,
-                            artist=item.artist,
-                            duration_ms=item.duration_ms,
-                            artwork_url=item.artwork_url,
-                            added_by_id=item.added_by_id,
-                            added_by_name=item.added_by_name,
-                            status=item.status.value,
-                            created_at_ms=item.created_at_ms,
-                        )
-                    )
-                    for pid, val in item.votes.items():
-                        session.add(
-                            VoteModel(
-                                id=str(uuid.uuid4()),
-                                room_id=state.room_id,
-                                track_id=item.track_id,
-                                participant_id=pid,
-                                value=val,
-                                updated_at=now,
-                            )
-                        )
-
-                # Sync skip_votes for current track
-                await session.execute(
-                    delete(SkipVoteModel).where(SkipVoteModel.room_id == state.room_id)
-                )
-                if state.playback.track_id:
-                    for pid in state.skip_voters:
-                        session.add(
-                            SkipVoteModel(
-                                id=str(uuid.uuid4()),
-                                room_id=state.room_id,
-                                track_id=state.playback.track_id,
-                                participant_id=pid,
-                                created_at=now,
-                            )
-                        )
-
-                # Sync active participants
-                existing_members_res = await session.execute(
-                    select(RoomMemberModel).where(RoomMemberModel.room_id == state.room_id)
-                )
-                existing_members = {m.id: m for m in existing_members_res.scalars()}
-                for pid, p in state.participants.items():
-                    m = existing_members.get(pid)
-                    if m is None:
-                        session.add(
-                            RoomMemberModel(
-                                id=p.participant_id,
-                                room_id=state.room_id,
-                                user_id=p.user_id,
-                                display_name=p.display_name,
-                                role=p.role.value,
-                                is_approved=p.is_approved,
-                                is_connected=p.is_connected,
-                                joined_at_ms=p.joined_at_ms,
-                                last_seen_ms=p.last_seen_ms,
-                            )
-                        )
-                    else:
-                        m.role = p.role.value
-                        m.is_approved = p.is_approved
-                        m.is_connected = p.is_connected
-                        m.last_seen_ms = p.last_seen_ms
-
-                for pid, m in existing_members.items():
-                    if pid not in state.participants and m.revoked_at is None:
-                        m.revoked_at = now
-                        m.is_connected = False
-
-                if command_id:
-                    session.add(
-                        CommandLogModel(
+                        VoteModel(
                             id=str(uuid.uuid4()),
                             room_id=state.room_id,
-                            command_id=command_id,
-                            participant_id=participant_id,
-                            command_type=command_type,
-                            room_version=state.room_version,
-                            payload=payload,
-                            result=result_payload,
-                            ip_address=ip_address,
+                            track_id=item.track_id,
+                            participant_id=pid,
+                            value=val,
+                            updated_at=now,
+                        )
+                    )
+
+            # Sync skip_votes for current track
+            await session.execute(
+                delete(SkipVoteModel).where(SkipVoteModel.room_id == state.room_id)
+            )
+            if state.playback.track_id:
+                for pid in state.skip_voters:
+                    session.add(
+                        SkipVoteModel(
+                            id=str(uuid.uuid4()),
+                            room_id=state.room_id,
+                            track_id=state.playback.track_id,
+                            participant_id=pid,
                             created_at=now,
                         )
                     )
-                    existing_idem = await session.execute(
-                        select(IdempotencyKeyModel).where(
-                            IdempotencyKeyModel.room_id == state.room_id,
-                            IdempotencyKeyModel.command_id == command_id,
+
+            # Sync active participants
+            existing_members_res = await session.execute(
+                select(RoomMemberModel).where(RoomMemberModel.room_id == state.room_id)
+            )
+            existing_members = {m.id: m for m in existing_members_res.scalars()}
+            for pid, p in state.participants.items():
+                m = existing_members.get(pid)
+                if m is None:
+                    session.add(
+                        RoomMemberModel(
+                            id=p.participant_id,
+                            room_id=state.room_id,
+                            user_id=p.user_id,
+                            display_name=p.display_name,
+                            role=p.role.value,
+                            is_approved=p.is_approved,
+                            is_connected=p.is_connected,
+                            joined_at_ms=p.joined_at_ms,
+                            last_seen_ms=p.last_seen_ms,
                         )
                     )
-                    if existing_idem.scalar_one_or_none() is None:
-                        session.add(
-                            IdempotencyKeyModel(
-                                id=str(uuid.uuid4()),
-                                room_id=state.room_id,
-                                command_id=command_id,
-                                response_payload=result_payload,
-                                expires_at=now + timedelta(hours=24),
-                                created_at=now,
-                            )
+                else:
+                    m.role = p.role.value
+                    m.is_approved = p.is_approved
+                    m.is_connected = p.is_connected
+                    m.last_seen_ms = p.last_seen_ms
+
+            for pid, m in existing_members.items():
+                if pid not in state.participants and m.revoked_at is None:
+                    m.revoked_at = now
+                    m.is_connected = False
+
+            if command_id:
+                session.add(
+                    CommandLogModel(
+                        id=str(uuid.uuid4()),
+                        room_id=state.room_id,
+                        command_id=command_id,
+                        participant_id=participant_id,
+                        command_type=command_type,
+                        room_version=state.room_version,
+                        payload=payload,
+                        result=result_payload,
+                        ip_address=ip_address,
+                        created_at=now,
+                    )
+                )
+                existing_idem = await session.execute(
+                    select(IdempotencyKeyModel).where(
+                        IdempotencyKeyModel.room_id == state.room_id,
+                        IdempotencyKeyModel.command_id == command_id,
+                    )
+                )
+                if existing_idem.scalar_one_or_none() is None:
+                    session.add(
+                        IdempotencyKeyModel(
+                            id=str(uuid.uuid4()),
+                            room_id=state.room_id,
+                            command_id=command_id,
+                            response_payload=result_payload,
+                            expires_at=now + timedelta(hours=24),
+                            created_at=now,
                         )
+                    )
 
     async def get_idempotent_result(self, room_id: str, command_id: str) -> dict | None:
         async with self.session_factory() as session:
@@ -394,25 +393,24 @@ class RoomRepository:
 
     async def regenerate_invite_token(self, room_id: str, new_raw_token: str) -> None:
         now = utcnow()
-        async with self.session_factory() as session:
-            async with session.begin():
-                await session.execute(
-                    update(InviteTokenModel)
-                    .where(
-                        InviteTokenModel.room_id == room_id,
-                        InviteTokenModel.is_active.is_(True),
-                    )
-                    .values(is_active=False, revoked_at=now)
+        async with self.session_factory() as session, session.begin():
+            await session.execute(
+                update(InviteTokenModel)
+                .where(
+                    InviteTokenModel.room_id == room_id,
+                    InviteTokenModel.is_active.is_(True),
                 )
-                session.add(
-                    InviteTokenModel(
-                        id=str(uuid.uuid4()),
-                        room_id=room_id,
-                        token_hash=hash_invite_token(new_raw_token),
-                        is_active=True,
-                        created_at=now,
-                    )
+                .values(is_active=False, revoked_at=now)
+            )
+            session.add(
+                InviteTokenModel(
+                    id=str(uuid.uuid4()),
+                    room_id=room_id,
+                    token_hash=hash_invite_token(new_raw_token),
+                    is_active=True,
+                    created_at=now,
                 )
+            )
 
     async def add_guest_member(
         self,
@@ -423,21 +421,20 @@ class RoomRepository:
         user_id: str | None = None,
     ) -> None:
         now_ms = int(utcnow().timestamp() * 1000)
-        async with self.session_factory() as session:
-            async with session.begin():
-                session.add(
-                    RoomMemberModel(
-                        id=participant_id,
-                        room_id=room_id,
-                        user_id=user_id,
-                        display_name=display_name,
-                        role="guest",
-                        is_approved=False,
-                        is_connected=False,
-                        joined_at_ms=now_ms,
-                        last_seen_ms=now_ms,
-                    )
+        async with self.session_factory() as session, session.begin():
+            session.add(
+                RoomMemberModel(
+                    id=participant_id,
+                    room_id=room_id,
+                    user_id=user_id,
+                    display_name=display_name,
+                    role="guest",
+                    is_approved=False,
+                    is_connected=False,
+                    joined_at_ms=now_ms,
+                    last_seen_ms=now_ms,
                 )
+            )
 
     async def list_hosted_rooms(self, host_user_id: str) -> list[RoomModel]:
         async with self.session_factory() as session:
@@ -449,13 +446,12 @@ class RoomRepository:
             return list(res.scalars())
 
     async def delete_room(self, room_id: str) -> bool:
-        async with self.session_factory() as session:
-            async with session.begin():
-                room = await session.get(RoomModel, room_id)
-                if room is None:
-                    return False
-                await session.delete(room)
-                return True
+        async with self.session_factory() as session, session.begin():
+            room = await session.get(RoomModel, room_id)
+            if room is None:
+                return False
+            await session.delete(room)
+            return True
 
     async def get_room(self, room_id: str) -> RoomModel | None:
         async with self.session_factory() as session:
@@ -480,27 +476,26 @@ class RoomRepository:
         auth_provider: str,
         provider_subject: str | None = None,
     ) -> UserModel:
-        async with self.session_factory() as session:
-            async with session.begin():
-                res = await session.execute(
-                    select(UserModel).where(UserModel.email == email.lower())
+        async with self.session_factory() as session, session.begin():
+            res = await session.execute(
+                select(UserModel).where(UserModel.email == email.lower())
+            )
+            user = res.scalar_one_or_none()
+            if user is None:
+                user = UserModel(
+                    id=str(uuid.uuid4()),
+                    email=email.lower(),
+                    display_name=display_name[:64],
+                    auth_provider=auth_provider,
+                    provider_subject=provider_subject,
+                    created_at=utcnow(),
                 )
-                user = res.scalar_one_or_none()
-                if user is None:
-                    user = UserModel(
-                        id=str(uuid.uuid4()),
-                        email=email.lower(),
-                        display_name=display_name[:64],
-                        auth_provider=auth_provider,
-                        provider_subject=provider_subject,
-                        created_at=utcnow(),
-                    )
-                    session.add(user)
-                else:
-                    user.display_name = display_name[:64]
-                    if provider_subject:
-                        user.provider_subject = provider_subject
-                return user
+                session.add(user)
+            else:
+                user.display_name = display_name[:64]
+                if provider_subject:
+                    user.provider_subject = provider_subject
+            return user
 
     async def get_user(self, user_id: str) -> UserModel | None:
         async with self.session_factory() as session:
@@ -508,13 +503,12 @@ class RoomRepository:
 
     async def request_account_deletion(self, user_id: str) -> bool:
         """PRIV-02: Mark account for deletion (completed immediately or within 30 days)."""
-        async with self.session_factory() as session:
-            async with session.begin():
-                user = await session.get(UserModel, user_id)
-                if user is None:
-                    return False
-                user.deletion_requested_at = utcnow()
-                return True
+        async with self.session_factory() as session, session.begin():
+            user = await session.get(UserModel, user_id)
+            if user is None:
+                return False
+            user.deletion_requested_at = utcnow()
+            return True
 
     async def record_session(
         self,
@@ -528,21 +522,20 @@ class RoomRepository:
         ip_address: str | None = None,
         user_agent: str | None = None,
     ) -> None:
-        async with self.session_factory() as session:
-            async with session.begin():
-                session.add(
-                    SessionModel(
-                        id=session_id,
-                        user_id=user_id,
-                        room_id=room_id,
-                        participant_id=participant_id,
-                        session_type=session_type,
-                        ip_address=ip_address,
-                        user_agent=user_agent[:256] if user_agent else None,
-                        expires_at=expires_at,
-                        created_at=utcnow(),
-                    )
+        async with self.session_factory() as session, session.begin():
+            session.add(
+                SessionModel(
+                    id=session_id,
+                    user_id=user_id,
+                    room_id=room_id,
+                    participant_id=participant_id,
+                    session_type=session_type,
+                    ip_address=ip_address,
+                    user_agent=user_agent[:256] if user_agent else None,
+                    expires_at=expires_at,
+                    created_at=utcnow(),
                 )
+            )
 
     async def record_revocation(
         self,
@@ -552,22 +545,21 @@ class RoomRepository:
         reason: str,
         expires_at: datetime,
     ) -> None:
-        async with self.session_factory() as session:
-            async with session.begin():
-                existing = await session.execute(
-                    select(RevocationModel).where(RevocationModel.session_id == session_id)
-                )
-                if existing.scalar_one_or_none() is None:
-                    session.add(
-                        RevocationModel(
-                            id=str(uuid.uuid4()),
-                            session_id=session_id,
-                            room_id=room_id,
-                            reason=reason,
-                            expires_at=expires_at,
-                            created_at=utcnow(),
-                        )
+        async with self.session_factory() as session, session.begin():
+            existing = await session.execute(
+                select(RevocationModel).where(RevocationModel.session_id == session_id)
+            )
+            if existing.scalar_one_or_none() is None:
+                session.add(
+                    RevocationModel(
+                        id=str(uuid.uuid4()),
+                        session_id=session_id,
+                        room_id=room_id,
+                        reason=reason,
+                        expires_at=expires_at,
+                        created_at=utcnow(),
                     )
+                )
 
     async def is_session_revoked_db(self, session_id: str) -> bool:
         async with self.session_factory() as session:
@@ -589,24 +581,23 @@ class RoomRepository:
         rollout_percentage: int,
         description: str = "",
     ) -> FeatureFlagModel:
-        async with self.session_factory() as session:
-            async with session.begin():
-                flag = await session.get(FeatureFlagModel, key)
-                if flag is None:
-                    flag = FeatureFlagModel(
-                        key=key,
-                        enabled=enabled,
-                        rollout_percentage=max(0, min(100, rollout_percentage)),
-                        description=description,
-                        updated_at=utcnow(),
-                    )
-                    session.add(flag)
-                else:
-                    flag.enabled = enabled
-                    flag.rollout_percentage = max(0, min(100, rollout_percentage))
-                    flag.description = description
-                    flag.updated_at = utcnow()
-                return flag
+        async with self.session_factory() as session, session.begin():
+            flag = await session.get(FeatureFlagModel, key)
+            if flag is None:
+                flag = FeatureFlagModel(
+                    key=key,
+                    enabled=enabled,
+                    rollout_percentage=max(0, min(100, rollout_percentage)),
+                    description=description,
+                    updated_at=utcnow(),
+                )
+                session.add(flag)
+            else:
+                flag.enabled = enabled
+                flag.rollout_percentage = max(0, min(100, rollout_percentage))
+                flag.description = description
+                flag.updated_at = utcnow()
+            return flag
 
     async def evaluate_feature_flags_for_room(self, room_id: str) -> dict[str, bool]:
         """OPS-06: Deterministic percentage rollout per room_id at room creation."""
@@ -626,20 +617,19 @@ class RoomRepository:
         target_id: str,
         reason: str,
     ) -> ReportModel:
-        async with self.session_factory() as session:
-            async with session.begin():
-                report = ReportModel(
-                    id=str(uuid.uuid4()),
-                    room_id=room_id,
-                    reporter_participant_id=reporter_participant_id,
-                    target_type=target_type,
-                    target_id=target_id,
-                    reason=reason,
-                    status="open",
-                    created_at=utcnow(),
-                )
-                session.add(report)
-                return report
+        async with self.session_factory() as session, session.begin():
+            report = ReportModel(
+                id=str(uuid.uuid4()),
+                room_id=room_id,
+                reporter_participant_id=reporter_participant_id,
+                target_type=target_type,
+                target_id=target_id,
+                reason=reason,
+                status="open",
+                created_at=utcnow(),
+            )
+            session.add(report)
+            return report
 
     async def run_retention_cleanup(
         self,
@@ -653,48 +643,47 @@ class RoomRepository:
         ip_cutoff = now - timedelta(days=ip_days)
         user_delete_cutoff = now - timedelta(days=30)
 
-        async with self.session_factory() as session:
-            async with session.begin():
-                r_cmd = await session.execute(
-                    delete(CommandLogModel).where(CommandLogModel.created_at < cmd_cutoff)
+        async with self.session_factory() as session, session.begin():
+            r_cmd = await session.execute(
+                delete(CommandLogModel).where(CommandLogModel.created_at < cmd_cutoff)
+            )
+            r_ip_cmd = await session.execute(
+                update(CommandLogModel)
+                .where(
+                    CommandLogModel.created_at < ip_cutoff,
+                    CommandLogModel.ip_address.is_not(None),
                 )
-                r_ip_cmd = await session.execute(
-                    update(CommandLogModel)
-                    .where(
-                        CommandLogModel.created_at < ip_cutoff,
-                        CommandLogModel.ip_address.is_not(None),
-                    )
-                    .values(ip_address=None)
+                .values(ip_address=None)
+            )
+            r_ip_sess = await session.execute(
+                update(SessionModel)
+                .where(
+                    SessionModel.created_at < ip_cutoff,
+                    SessionModel.ip_address.is_not(None),
                 )
-                r_ip_sess = await session.execute(
-                    update(SessionModel)
-                    .where(
-                        SessionModel.created_at < ip_cutoff,
-                        SessionModel.ip_address.is_not(None),
-                    )
-                    .values(ip_address=None)
+                .values(ip_address=None)
+            )
+            r_idem = await session.execute(
+                delete(IdempotencyKeyModel).where(IdempotencyKeyModel.expires_at < now)
+            )
+            r_sess = await session.execute(
+                delete(SessionModel).where(SessionModel.expires_at < now)
+            )
+            r_rev = await session.execute(
+                delete(RevocationModel).where(RevocationModel.expires_at < now)
+            )
+            r_usr = await session.execute(
+                delete(UserModel).where(
+                    UserModel.deletion_requested_at.is_not(None),
+                    UserModel.deletion_requested_at < user_delete_cutoff,
                 )
-                r_idem = await session.execute(
-                    delete(IdempotencyKeyModel).where(IdempotencyKeyModel.expires_at < now)
-                )
-                r_sess = await session.execute(
-                    delete(SessionModel).where(SessionModel.expires_at < now)
-                )
-                r_rev = await session.execute(
-                    delete(RevocationModel).where(RevocationModel.expires_at < now)
-                )
-                r_usr = await session.execute(
-                    delete(UserModel).where(
-                        UserModel.deletion_requested_at.is_not(None),
-                        UserModel.deletion_requested_at < user_delete_cutoff,
-                    )
-                )
-                return {
-                    "deleted_command_logs": r_cmd.rowcount or 0,
-                    "scrubbed_command_ips": r_ip_cmd.rowcount or 0,
-                    "scrubbed_session_ips": r_ip_sess.rowcount or 0,
-                    "deleted_idempotency_keys": r_idem.rowcount or 0,
-                    "deleted_sessions": r_sess.rowcount or 0,
-                    "deleted_revocations": r_rev.rowcount or 0,
-                    "deleted_users": r_usr.rowcount or 0,
-                }
+            )
+            return {
+                "deleted_command_logs": r_cmd.rowcount or 0,
+                "scrubbed_command_ips": r_ip_cmd.rowcount or 0,
+                "scrubbed_session_ips": r_ip_sess.rowcount or 0,
+                "deleted_idempotency_keys": r_idem.rowcount or 0,
+                "deleted_sessions": r_sess.rowcount or 0,
+                "deleted_revocations": r_rev.rowcount or 0,
+                "deleted_users": r_usr.rowcount or 0,
+            }

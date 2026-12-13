@@ -36,7 +36,7 @@ def consistent_hash_shard(room_id: str, instance_ids: list[str]) -> str:
     best_id = instance_ids[0]
     best_score = ""
     for iid in instance_ids:
-        score = hashlib.sha256(f"{room_id}:{iid}".encode("utf-8")).hexdigest()
+        score = hashlib.sha256(f"{room_id}:{iid}".encode()).hexdigest()
         if score > best_score:
             best_score = score
             best_id = iid
