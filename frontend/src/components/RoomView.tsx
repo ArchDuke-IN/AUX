@@ -14,6 +14,7 @@ import {
   Square,
   Trash2,
   Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { api, buildWsUrl, getStreamUrl } from '../lib/api';
 import {
@@ -59,6 +60,7 @@ export function RoomView({
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
   const [positionMs, setPositionMs] = useState(0);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [muted, setMuted] = useState(false);
   const [vinylMode, setVinylMode] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -636,6 +638,26 @@ export function RoomView({
                     )}
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+                  title={muted ? 'Unmute audio' : 'Mute audio'}
+                  onClick={() => {
+                    const next = !muted;
+                    setMuted(next);
+                    if (playerRef.current) {
+                      playerRef.current.audio.muted = next;
+                    }
+                  }}
+                  className={`w-11 h-11 rounded-full border-2 border-text-ink flex items-center justify-center shadow-[2px_2px_0px_#191815] ${
+                    muted
+                      ? 'bg-accent-hot text-on-primary'
+                      : 'bg-bg-raised text-text-primary hover:bg-bg-hover'
+                  }`}
+                >
+                  {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                </button>
 
                 <button
                   type="button"
