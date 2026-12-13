@@ -413,8 +413,12 @@ export function App() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
-                <div className="sm:col-span-5 aspect-square border border-text-primary bg-bg-raised hatch-bg flex items-center justify-center p-4 text-center">
-                  <span className="font-display text-lg text-text-primary">SIDE A · CHROME</span>
+                <div className="sm:col-span-5 aspect-square border border-text-primary overflow-hidden">
+                  <img
+                    src="/images/aux_studio_desk.jpg"
+                    alt="Warm-lit analog studio desk"
+                    className="w-full h-full object-cover"
+                  />
                 </div>
                 <div className="sm:col-span-7 space-y-2">
                   <span className="inline-block px-2 py-0.5 bg-accent-hot text-on-primary font-mono text-xs font-bold uppercase">
@@ -458,11 +462,12 @@ export function App() {
       <section id="story" className="bg-bg-raised py-12 flex-1">
         <div className="max-w-5xl mx-auto px-6 grid grid-cols-1 md:grid-cols-12 gap-8 items-center">
           <div className="md:col-span-5 flex flex-col items-center md:items-start gap-4">
-            <div className="w-56 h-56 border-2 border-text-primary shadow-[4px_4px_0px_#E5532D] bg-bg-base hatch-bg flex flex-col items-center justify-center p-6 text-center gap-2">
-              <CassetteLogo />
-              <span className="font-mono text-[11px] text-text-secondary uppercase pt-2">
-                PASS THE AUX
-              </span>
+            <div className="w-64 border-2 border-text-primary shadow-[4px_4px_0px_#E5532D] overflow-hidden">
+              <img
+                src="/images/aux_logo_banner.jpg"
+                alt="AUX cassette deck brand lockup"
+                className="w-full h-auto object-cover"
+              />
             </div>
           </div>
 
