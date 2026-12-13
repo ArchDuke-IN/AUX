@@ -145,50 +145,68 @@ export function App() {
       </header>
 
       {inviteParam ? (
-        <main className="max-w-md mx-auto w-full border-2 border-text-primary bg-bg-raised p-6 shadow-[4px_4px_0px_#E5532D]">
+        <main className="my-auto max-w-md mx-auto w-full bg-bg-cream text-text-ink border-[3px] border-text-ink rounded-lg p-6 shadow-[5px_5px_0px_#38342C]">
           {previewError ? (
             <>
-              <h1 className="font-display text-2xl uppercase mb-2">Invalid Link</h1>
-              <p className="text-text-secondary text-sm mb-4">{previewError}</p>
+              <h1 className="font-display text-[26px] uppercase mb-2">Invalid Link</h1>
+              <p className="text-sm mb-4">{previewError}</p>
               <a
                 href="/"
-                className="inline-block px-4 py-2 bg-bg-cream text-text-ink font-mono text-xs font-bold border-2 border-text-ink"
+                className="inline-block px-5 py-2.5 rounded-full bg-accent-now text-on-accent-now font-mono text-xs font-bold border-2 border-text-ink shadow-[2px_2px_0px_#191815]"
               >
                 GO HOME
               </a>
             </>
           ) : preview ? (
-            <form onSubmit={handleJoinRoom} className="flex flex-col gap-4">
-              <span className="font-mono text-xs text-accent-now font-bold uppercase">
-                INVITED TO LISTEN
-              </span>
-              <h1 className="font-display text-2xl uppercase">{preview.name}</h1>
-              <p className="font-mono text-xs text-text-secondary">
-                {preview.participant_count} IN SYNC · STATUS: {preview.status.toUpperCase()}
-              </p>
-              <label className="flex flex-col gap-1.5">
-                <span className="font-mono text-xs font-bold">DISPLAY NAME (1–24 CHARS)</span>
+            <form onSubmit={handleJoinRoom} className="flex flex-col gap-5">
+              <div className="space-y-2 border-b-2 border-text-ink pb-4">
+                <span className="font-mono text-xs font-bold uppercase text-text-ink">
+                  INVITE TO ROOM
+                </span>
+                <h1 className="font-display text-[26px] leading-[30px] text-text-ink truncate">
+                  {preview.name}
+                </h1>
+                <div className="flex items-center gap-2 pt-1">
+                  <span className="w-7 h-7 rounded-full bg-accent-now text-on-accent-now border border-text-ink font-mono text-xs font-bold flex items-center justify-center">
+                    {preview.name.charAt(0).toUpperCase()}
+                  </span>
+                  <span className="font-body text-sm text-text-ink">
+                    {preview.participant_count} listening · {preview.status}
+                  </span>
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="display-name-input"
+                  className="block font-mono text-xs font-bold uppercase text-text-ink"
+                >
+                  Your display name
+                </label>
                 <input
+                  id="display-name-input"
                   type="text"
                   required
                   minLength={1}
                   maxLength={24}
                   value={guestName}
                   onChange={(e) => setGuestName(e.target.value)}
-                  placeholder="e.g. Kai"
-                  className="px-3 py-2.5 bg-bg-base border-2 border-line-subtle text-text-primary focus:border-primary"
+                  placeholder="Sam"
+                  className="w-full bg-bg-base border-2 border-text-ink rounded-none px-3.5 py-2.5 font-mono text-xs text-text-primary placeholder:text-text-secondary focus:border-accent-now"
                 />
-              </label>
-              {error && <p className="font-mono text-xs text-accent-hot">{error}</p>}
+              </div>
+              {error && <p className="font-mono text-xs text-accent-hot font-bold">{error}</p>}
               <button
                 type="submit"
-                className="py-3 bg-primary text-on-primary font-mono text-sm font-bold border-2 border-text-ink shadow-[3px_3px_0px_#E9D2AF]"
+                className="w-full py-3 rounded-full bg-accent-now text-on-accent-now border-2 border-text-ink font-mono text-xs font-bold uppercase shadow-[2px_2px_0px_#191815] hover:opacity-90"
               >
-                TAP TO LISTEN
+                Join room
               </button>
+              <p className="font-mono text-xs text-text-ink">
+                Temporary guest session. Your name is cleared when the room ends.
+              </p>
             </form>
           ) : (
-            <p className="font-mono text-xs text-text-secondary">LOADING ROOM PREVIEW...</p>
+            <p className="font-mono text-xs text-text-ink">LOADING ROOM PREVIEW...</p>
           )}
         </main>
       ) : (

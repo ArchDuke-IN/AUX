@@ -444,20 +444,21 @@ export function RoomView({
   const current = snapshot.current_track;
   const progressPct =
     current && current.duration_ms > 0 ? Math.min(100, (positionMs / current.duration_ms) * 100) : 0;
+  const totalQueuedMs = snapshot.queued.reduce((acc, t) => acc + t.duration_ms, 0);
 
   return (
-    <div className="min-h-screen flex flex-col max-w-6xl mx-auto px-4 sm:px-6 py-5 gap-6">
+    <div className="min-h-screen flex flex-col max-w-6xl mx-auto px-6 py-6 gap-6">
       <div className="sr-only" aria-live="polite">
         {announcement}
       </div>
 
-      {/* Header */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-line-subtle pb-4">
+      {/* Symmetrical Pixel-Pill Header matching Stitch */}
+      <header className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-line-subtle pb-4">
         <div className="flex items-center gap-2">
           <span className="px-4 py-1.5 rounded-full bg-bg-cream text-text-ink border-2 border-text-ink shadow-[2px_2px_0px_#38342C] font-mono text-xs font-bold uppercase">
             {snapshot.name}
           </span>
-          <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-bg-raised border-2 border-line-subtle font-mono text-xs">
+          <span className="hidden sm:inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-bg-raised text-text-primary border-2 border-line-subtle font-mono text-xs font-bold">
             <span
               className={`w-2 h-2 rounded-full ${
                 connStatus === 'connected' ? 'bg-state-success' : 'bg-state-warning'
@@ -476,25 +477,18 @@ export function RoomView({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setAddOpen(true)}
-            className="min-h-[44px] px-4 py-2 bg-primary text-on-primary font-mono text-xs font-bold border-2 border-text-ink shadow-[3px_3px_0px_#E9D2AF] inline-flex items-center gap-1.5 hover:brightness-110"
-          >
-            <Plus className="w-4 h-4" /> ADD TRACK
-          </button>
-          <button
-            type="button"
             onClick={() => setShareOpen(true)}
-            aria-label="Share room"
-            className="min-h-[44px] min-w-[44px] px-3 py-2 bg-bg-raised border-2 border-line-subtle hover:border-text-primary inline-flex items-center justify-center"
+            className="px-4 py-1.5 rounded-full bg-bg-raised text-text-primary border-2 border-line-subtle font-mono text-xs font-bold uppercase inline-flex items-center gap-2 hover:border-text-primary"
           >
-            <Share2 className="w-4 h-4" />
+            <Share2 className="w-3.5 h-3.5" />
+            <span>Share</span>
           </button>
           {isHost && (
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              aria-label="Host settings"
-              className="min-h-[44px] min-w-[44px] px-3 py-2 bg-bg-raised border-2 border-line-subtle hover:border-text-primary inline-flex items-center justify-center"
+              aria-label="Room settings and options"
+              className="w-9 h-9 rounded-full bg-bg-raised text-text-primary border-2 border-line-subtle flex items-center justify-center hover:border-accent-now"
             >
               <Settings className="w-4 h-4" />
             </button>
@@ -504,191 +498,198 @@ export function RoomView({
 
       {/* Autoplay Gate Banner */}
       {autoplayBlocked && (
-        <div className="flex items-center justify-between gap-4 p-4 bg-accent-hot text-on-primary border-2 border-text-primary shadow-[3px_3px_0px_#E9D2AF]">
+        <div className="flex items-center justify-between gap-4 p-4 rounded-md bg-accent-hot text-on-primary border-2 border-text-primary shadow-[3px_3px_0px_#E9D2AF]">
           <div className="flex items-center gap-3 font-mono text-sm font-bold">
             <Volume2 className="w-5 h-5" />
-            <span>BROWSER MUTED AUTOPLAY — TAP TO UNLOCK ROOM AUDIO</span>
+            <span>BROWSER PAUSED AUTOPLAY — TAP TO UNLOCK ROOM AUDIO</span>
           </div>
           <button
             type="button"
             onClick={handleUnlockAudio}
-            className="px-4 py-2 bg-bg-cream text-text-ink font-mono text-xs font-bold border-2 border-text-ink"
+            className="px-4 py-2 rounded-full bg-bg-cream text-text-ink font-mono text-xs font-bold border-2 border-text-ink shadow-[2px_2px_0px_#191815]"
           >
             TAP TO LISTEN
           </button>
         </div>
       )}
 
-      {/* Main 2-column layout: Player Deck + Queue */}
-      <main className="grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1">
-        {/* Left: Now Playing Deck */}
+      {/* Two-Column Core Room Layout matching Stitch */}
+      <main className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start flex-1">
+        {/* Left Column: Portable Cassette Console (Cream Housing + Dark LCD Screen) */}
         <section className="lg:col-span-5 flex flex-col gap-4">
-          <div className="border-2 border-text-primary bg-bg-raised p-5 shadow-[4px_4px_0px_#38342C]">
-            <div className="flex items-center justify-between mb-3">
-              <span className="font-mono text-xs font-bold uppercase tracking-wider text-accent-now">
+          <div className="bg-bg-cream text-text-ink border-[3px] border-text-ink rounded-lg p-6 space-y-4 shadow-[6px_6px_0px_#38342C]">
+            <div className="flex items-center justify-between border-b-2 border-text-ink pb-1">
+              <span className="font-mono text-xs font-bold uppercase">
                 {snapshot.status === 'playing'
-                  ? '● DECK PLAYING'
+                  ? 'NOW PLAYING · SIDE A'
                   : snapshot.status === 'paused'
-                    ? '❚❚ DECK PAUSED'
-                    : '○ DECK IDLE'}
+                    ? 'PAUSED · SIDE A'
+                    : 'DECK IDLE · SIDE A'}
               </span>
-              <button
-                type="button"
-                onClick={() => setVinylMode((v) => !v)}
-                className={`px-2.5 py-1 font-mono text-[11px] border ${
-                  vinylMode
-                    ? 'border-accent-now text-accent-now'
-                    : 'border-line-subtle text-text-secondary'
-                } inline-flex items-center gap-1`}
-              >
-                <Disc className="w-3.5 h-3.5" /> VINYL
-              </button>
+              <div className="flex items-center gap-2">
+                {current && (
+                  <span className="font-mono text-xs uppercase">
+                    QUEUED BY {current.added_by_name}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setVinylMode((v) => !v)}
+                  title="Toggle Vinyl Mode"
+                  className={`px-2 py-0.5 font-mono text-[10px] font-bold border border-text-ink ${
+                    vinylMode ? 'bg-accent-now text-on-primary' : 'bg-transparent text-text-ink'
+                  } inline-flex items-center gap-1`}
+                >
+                  <Disc className="w-3 h-3" /> VINYL
+                </button>
+              </div>
             </div>
 
-            {/* Album Art */}
-            <div className="aspect-square w-full border-2 border-line-subtle bg-bg-base overflow-hidden mb-4 flex items-center justify-center relative">
-              {current ? (
-                current.artwork_url ? (
-                  <img
-                    src={current.artwork_url}
-                    alt={`${current.title} artwork`}
-                    className={`w-full h-full object-cover ${
-                      vinylMode ? 'rounded-full scale-90 border-4 border-text-ink' : ''
-                    } ${vinylMode && snapshot.status === 'playing' ? 'animate-spin' : ''}`}
-                    style={vinylMode ? { animationDuration: '6s' } : undefined}
-                  />
+            {/* Inset Dark LCD Screen */}
+            <div className="bg-bg-base border-2 border-text-ink p-4 space-y-4">
+              <div className="aspect-square w-full border border-line-subtle overflow-hidden flex items-center justify-center">
+                {current ? (
+                  current.artwork_url ? (
+                    <img
+                      src={current.artwork_url}
+                      alt={`${current.title} cover`}
+                      className={`w-full h-full object-cover ${
+                        vinylMode ? 'rounded-full scale-90 border-4 border-text-ink' : ''
+                      } ${vinylMode && snapshot.status === 'playing' ? 'animate-spin' : ''}`}
+                      style={vinylMode ? { animationDuration: '6s' } : undefined}
+                    />
+                  ) : (
+                    <div
+                      className="w-full h-full flex items-center justify-center p-6 text-center"
+                      style={{ background: titleGradient(current.title) }}
+                    >
+                      <span className="font-display text-2xl text-text-primary">{current.title}</span>
+                    </div>
+                  )
                 ) : (
-                  <div
-                    className="w-full h-full flex items-center justify-center p-6 text-center"
-                    style={{ background: titleGradient(current.title) }}
-                  >
-                    <span className="font-display text-2xl text-text-primary">{current.title}</span>
+                  <div className="hatch-bg w-full h-full flex flex-col items-center justify-center p-6 text-center gap-3">
+                    <p className="font-mono text-xs text-text-secondary">
+                      NOTHING QUEUED YET. ADD THE FIRST TRACK.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setAddOpen(true)}
+                      className="px-4 py-2 rounded-full bg-accent-now text-on-primary font-mono text-xs font-bold border-2 border-text-primary"
+                    >
+                      + ADD TRACK
+                    </button>
                   </div>
-                )
-              ) : (
-                <div className="hatch-bg w-full h-full flex flex-col items-center justify-center p-6 text-center gap-3">
-                  <p className="font-mono text-xs text-text-secondary">
-                    NOTHING QUEUED YET. ADD THE FIRST TRACK.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setAddOpen(true)}
-                    className="px-4 py-2 bg-primary text-on-primary font-mono text-xs font-bold border-2 border-text-ink"
-                  >
-                    + ADD TRACK
-                  </button>
-                </div>
+                )}
+              </div>
+
+              {current && (
+                <>
+                  <div className="space-y-1">
+                    <h1 className="font-title text-[20px] leading-[26px] font-bold text-text-primary truncate">
+                      {current.title}
+                    </h1>
+                    <p className="font-body text-sm text-text-secondary truncate">{current.artist}</p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div
+                      className="w-full h-2 bg-bg-raised border border-line-subtle overflow-hidden cursor-pointer"
+                      onClick={(e) => {
+                        if (!isHost || !current) return;
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                        sendCommand('command.seek', {
+                          position_ms: Math.floor(ratio * current.duration_ms),
+                        });
+                      }}
+                    >
+                      <div
+                        className="h-full bg-accent-now transition-all duration-300"
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between font-mono text-xs tabular-nums text-text-secondary">
+                      <span className="text-accent-now">{formatMs(positionMs)}</span>
+                      <span>{formatMs(current.duration_ms)}</span>
+                    </div>
+                  </div>
+                </>
               )}
             </div>
 
-            {current && (
-              <>
-                <div className="mb-3">
-                  <h2 className="font-title text-xl font-bold truncate">{current.title}</h2>
-                  <p className="text-sm text-text-secondary truncate">
-                    {current.artist} · <span className="font-mono text-xs">+{current.added_by_name}</span>
-                  </p>
-                </div>
-
-                {/* Progress Bar */}
-                <div className="mb-4">
-                  <div
-                    className="w-full h-3 bg-bg-base border border-line-subtle cursor-pointer relative"
-                    onClick={(e) => {
-                      if (!isHost || !current) return;
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-                      sendCommand('command.seek', {
-                        position_ms: Math.floor(ratio * current.duration_ms),
-                      });
-                    }}
-                  >
-                    <div
-                      className="h-full bg-accent-now transition-all duration-300"
-                      style={{ width: `${progressPct}%` }}
-                    />
-                  </div>
-                  <div className="flex justify-between font-mono text-xs text-text-secondary mt-1">
-                    <span>{formatMs(positionMs)}</span>
-                    <span>{formatMs(current.duration_ms)}</span>
-                  </div>
-                </div>
-
-                {/* Transport & Skip Controls */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    {isHost && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          sendCommand(
-                            snapshot.status === 'playing' ? 'command.pause' : 'command.play'
-                          )
-                        }
-                        className="min-h-[44px] px-4 py-2 bg-bg-cream text-text-ink font-mono text-xs font-bold border-2 border-text-ink shadow-[2px_2px_0px_#E8A24A] inline-flex items-center gap-1.5"
-                      >
-                        {snapshot.status === 'playing' ? (
-                          <>
-                            <Pause className="w-4 h-4" /> PAUSE
-                          </>
-                        ) : (
-                          <>
-                            <Play className="w-4 h-4" /> PLAY
-                          </>
-                        )}
-                      </button>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        sendCommand('command.vote_skip', { track_id: current.track_id })
-                      }
-                      className="min-h-[44px] px-3.5 py-2 bg-bg-base border-2 border-line-subtle hover:border-accent-hot font-mono text-xs font-bold inline-flex items-center gap-1.5"
-                    >
-                      <SkipForward className="w-4 h-4 text-accent-hot" />
-                      SKIP {snapshot.skip_count}/{snapshot.skip_threshold}
-                    </button>
-                  </div>
-
+            {/* Physical Console Buttons Row */}
+            <div className="flex items-center justify-between pt-1">
+              <div className="flex items-center gap-2">
+                {isHost && current && (
                   <button
                     type="button"
-                    onClick={() => {
-                      if (playerRef.current && current) {
-                        playerRef.current.syncToState(
-                          current,
-                          snapshot.playback,
-                          clockOffsetMs,
-                          () => setAutoplayBlocked(true)
-                        );
-                        showToast("You're in sync with the room.");
-                      }
-                    }}
-                    title="Resync audio"
-                    className="min-h-[44px] px-3 py-2 bg-bg-base border-2 border-line-subtle hover:border-text-primary font-mono text-xs inline-flex items-center gap-1"
+                    aria-label={snapshot.status === 'playing' ? 'Pause playback' : 'Play playback'}
+                    onClick={() =>
+                      sendCommand(snapshot.status === 'playing' ? 'command.pause' : 'command.play')
+                    }
+                    className="w-11 h-11 rounded-full bg-accent-now text-on-primary border-2 border-text-ink flex items-center justify-center shadow-[2px_2px_0px_#191815] hover:opacity-90"
                   >
-                    <RefreshCw className="w-3.5 h-3.5" /> SYNC
+                    {snapshot.status === 'playing' ? (
+                      <Pause className="w-4 h-4 fill-current" />
+                    ) : (
+                      <Play className="w-4 h-4 fill-current" />
+                    )}
                   </button>
-                </div>
-              </>
-            )}
+                )}
+
+                <button
+                  type="button"
+                  aria-label="Resync audio"
+                  title="Resync audio"
+                  onClick={() => {
+                    if (playerRef.current && current) {
+                      playerRef.current.syncToState(
+                        current,
+                        snapshot.playback,
+                        clockOffsetMs,
+                        () => setAutoplayBlocked(true)
+                      );
+                      showToast("You're in sync with the room.");
+                    }
+                  }}
+                  className="w-11 h-11 rounded-full bg-bg-raised text-text-primary border-2 border-text-ink flex items-center justify-center shadow-[2px_2px_0px_#191815] hover:bg-bg-hover"
+                >
+                  <RefreshCw className="w-4 h-4" />
+                </button>
+              </div>
+
+              {current && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    sendCommand('command.vote_skip', { track_id: current.track_id })
+                  }
+                  className="px-4 py-2 rounded-full bg-accent-hot text-on-primary border-2 border-text-ink font-mono text-xs font-bold uppercase shadow-[2px_2px_0px_#191815] hover:opacity-90 inline-flex items-center gap-1.5"
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                  <span>
+                    Vote Skip · {snapshot.skip_count}/{snapshot.skip_threshold}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* Presence Strip */}
-          <div className="border-2 border-line-subtle bg-bg-raised p-4">
+          {/* Listeners Strip */}
+          <div className="rounded-md border-2 border-line-subtle bg-bg-raised p-4">
             <div className="flex items-center justify-between mb-2">
               <span className="font-mono text-xs font-bold uppercase text-text-secondary">
                 LISTENERS ({snapshot.presence.total_connected})
               </span>
               <span className="font-mono text-[11px] text-text-secondary">
-                ADD MODE: {snapshot.add_mode.toUpperCase()}
+                ADD: {snapshot.add_mode.toUpperCase()}
               </span>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {snapshot.presence.participants.map((p) => (
                 <span
                   key={p.participant_id}
-                  className={`px-2.5 py-1 font-mono text-xs border ${
+                  className={`px-2.5 py-1 rounded-full font-mono text-xs border ${
                     p.role === 'host'
                       ? 'border-accent-now text-accent-now bg-bg-base'
                       : 'border-line-subtle text-text-primary bg-bg-base'
@@ -699,7 +700,7 @@ export function RoomView({
                 </span>
               ))}
               {snapshot.presence.overflow_count > 0 && (
-                <span className="px-2.5 py-1 font-mono text-xs border border-line-subtle text-text-secondary">
+                <span className="px-2.5 py-1 rounded-full font-mono text-xs border border-line-subtle text-text-secondary">
                   +{snapshot.presence.overflow_count} MORE
                 </span>
               )}
@@ -707,127 +708,163 @@ export function RoomView({
           </div>
         </section>
 
-        {/* Right: Up-Next Queue */}
-        <section className="lg:col-span-7 border-2 border-line-subtle bg-bg-raised p-5 flex flex-col gap-4">
-          <div className="flex items-center justify-between border-b-2 border-line-subtle pb-3">
-            <h2 className="font-display text-xl uppercase">
-              UP NEXT ({snapshot.queued.length})
-            </h2>
-            <span className="font-mono text-xs text-text-secondary">
-              v{snapshot.room_version} · AUDIUS OPEN AUDIO
-            </span>
+        {/* Right Column: Up Next Queue matching Stitch */}
+        <section className="lg:col-span-7 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-2">
+              <h2 className="font-display text-[26px] leading-[30px] text-text-primary">Up Next</h2>
+              <span className="px-3 py-0.5 rounded-full bg-bg-raised border border-line-subtle font-mono text-xs font-bold text-text-secondary">
+                {snapshot.queued.length} TRACKS
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setAddOpen(true)}
+              className="px-5 py-2.5 rounded-full bg-accent-now text-on-primary border-2 border-text-primary font-mono text-xs font-bold uppercase tracking-wider shadow-[2px_2px_0px_#E9D2AF] hover:bg-bg-cream hover:text-text-ink inline-flex items-center gap-2"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add track</span>
+            </button>
           </div>
 
           {snapshot.queued.length === 0 ? (
-            <div className="py-12 text-center font-mono text-sm text-text-secondary">
-              Queue is empty. Search & add open-source tracks from Audius.
+            <div className="rounded-md border-2 border-line-subtle bg-bg-raised py-12 text-center font-mono text-sm text-text-secondary">
+              Nothing queued yet. Click <span className="text-accent-now">Add track</span> to browse
+              recommendations.
             </div>
           ) : (
-            <ul className="flex flex-col gap-2">
-              {snapshot.queued.map((t, idx) => (
-                <li
-                  key={t.track_id}
-                  className="flex items-center justify-between gap-3 p-3 bg-bg-base border-2 border-line-subtle hover:border-text-primary"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="font-mono text-xs text-text-secondary w-6">
-                      {String(idx + 1).padStart(2, '0')}
-                    </span>
-                    {t.artwork_url ? (
-                      <img
-                        src={t.artwork_url}
-                        alt=""
-                        className="w-11 h-11 object-cover border border-line-subtle shrink-0"
-                      />
-                    ) : (
-                      <div
-                        className="w-11 h-11 border border-line-subtle shrink-0"
-                        style={{ background: titleGradient(t.title) }}
-                      />
-                    )}
-                    <div className="min-w-0">
-                      <p className="font-title font-bold text-sm truncate">{t.title}</p>
-                      <p className="text-xs text-text-secondary truncate">
-                        {t.artist} · {formatMs(t.duration_ms)} · +{t.added_by_name}
-                      </p>
+            <ul className="space-y-2">
+              {snapshot.queued.map((t, idx) => {
+                const isHot = idx === 0 && t.net_score > 1;
+                return (
+                  <li
+                    key={t.track_id}
+                    className={`rounded-md bg-bg-raised p-4 flex items-center justify-between gap-4 hover:bg-bg-hover ${
+                      isHot
+                        ? 'border-2 border-accent-hot shadow-[3px_3px_0px_#38342C]'
+                        : 'border-2 border-line-subtle'
+                    }`}
+                  >
+                    <div className="flex items-center gap-4 min-w-0">
+                      {t.artwork_url ? (
+                        <img
+                          src={t.artwork_url}
+                          alt={`${t.title} cover`}
+                          className={`w-14 h-14 object-cover shrink-0 ${
+                            isHot
+                              ? 'border-2 border-text-primary'
+                              : 'border border-line-subtle'
+                          }`}
+                        />
+                      ) : (
+                        <div
+                          className="w-14 h-14 border border-line-subtle shrink-0"
+                          style={{ background: titleGradient(t.title) }}
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <h3 className="font-title text-base font-semibold text-text-primary truncate">
+                            {t.title}
+                          </h3>
+                          {isHot && (
+                            <span className="px-2 py-0.5 rounded-full bg-accent-hot text-on-primary font-mono text-[11px] font-bold uppercase shrink-0">
+                              HOT
+                            </span>
+                          )}
+                        </div>
+                        <p className="font-body text-sm text-text-secondary truncate">{t.artist}</p>
+                        <span className="font-mono text-xs text-text-secondary">
+                          Added by {t.added_by_name} · {formatMs(t.duration_ms)}
+                        </span>
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      aria-label={`Upvote ${t.title}`}
-                      onClick={() =>
-                        sendCommand('command.vote', { track_id: t.track_id, value: 1 })
-                      }
-                      className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center border border-line-subtle hover:border-accent-now hover:text-accent-now"
-                    >
-                      <ChevronUp className="w-4 h-4" />
-                    </button>
-                    <span className="font-mono text-xs font-bold w-7 text-center">
-                      {t.net_score > 0 ? `+${t.net_score}` : t.net_score}
-                    </span>
-                    <button
-                      type="button"
-                      aria-label={`Downvote ${t.title}`}
-                      onClick={() =>
-                        sendCommand('command.vote', { track_id: t.track_id, value: -1 })
-                      }
-                      className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center border border-line-subtle hover:border-accent-hot hover:text-accent-hot"
-                    >
-                      <ChevronDown className="w-4 h-4" />
-                    </button>
-                    {(isHost || t.added_by_id === participantId) && (
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        aria-label={`Remove ${t.title}`}
-                        onClick={() =>
-                          sendCommand('command.remove_track', { track_id: t.track_id })
-                        }
-                        className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center border border-line-subtle hover:border-accent-hot text-text-secondary hover:text-accent-hot"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {snapshot.hidden.length > 0 && (
-            <div className="pt-2 border-t border-line-subtle">
-              <button
-                type="button"
-                onClick={() => setShowHidden((h) => !h)}
-                className="font-mono text-xs text-text-secondary hover:text-text-primary"
-              >
-                {showHidden ? '▾' : '▸'} HIDDEN ({snapshot.hidden.length})
-              </button>
-              {showHidden && (
-                <ul className="mt-2 flex flex-col gap-1.5 opacity-75">
-                  {snapshot.hidden.map((t) => (
-                    <li
-                      key={t.track_id}
-                      className="flex items-center justify-between p-2 bg-bg-base border border-line-subtle text-xs"
-                    >
-                      <span className="truncate">
-                        {t.title} — {t.artist} ({t.net_score})
-                      </span>
-                      <button
-                        type="button"
+                        aria-label={`Upvote ${t.title}`}
                         onClick={() =>
                           sendCommand('command.vote', { track_id: t.track_id, value: 1 })
                         }
-                        className="px-2 py-1 border border-line-subtle font-mono"
+                        className={`px-3.5 py-2 rounded-full border-2 font-mono text-xs font-bold inline-flex items-center gap-1.5 ${
+                          isHot
+                            ? 'bg-accent-hot text-on-primary border-text-primary'
+                            : 'bg-bg-base text-text-primary border-line-subtle hover:border-accent-now'
+                        }`}
                       >
-                        RESTORE (+1)
+                        <ChevronUp className="w-3.5 h-3.5" />
+                        <span className="tabular-nums">{t.net_score}</span>
                       </button>
-                    </li>
-                  ))}
-                </ul>
+                      <button
+                        type="button"
+                        aria-label={`Downvote ${t.title}`}
+                        onClick={() =>
+                          sendCommand('command.vote', { track_id: t.track_id, value: -1 })
+                        }
+                        className="w-9 h-9 rounded-full bg-bg-base border-2 border-line-subtle hover:border-accent-hot text-text-secondary hover:text-accent-hot inline-flex items-center justify-center"
+                      >
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      </button>
+                      {(isHost || t.added_by_id === participantId) && (
+                        <button
+                          type="button"
+                          aria-label={`Remove ${t.title}`}
+                          onClick={() =>
+                            sendCommand('command.remove_track', { track_id: t.track_id })
+                          }
+                          className="w-9 h-9 rounded-full bg-bg-base border-2 border-line-subtle hover:border-accent-hot text-text-secondary hover:text-accent-hot inline-flex items-center justify-center"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          <div className="pt-2 border-t border-line-subtle flex flex-wrap items-center justify-between gap-2">
+            <div>
+              {snapshot.hidden.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowHidden((h) => !h)}
+                  className="font-mono text-xs text-text-secondary hover:text-text-primary"
+                >
+                  Hidden ({snapshot.hidden.length}) {showHidden ? '▴' : '▾'}
+                </button>
               )}
             </div>
+            <span className="font-mono text-xs text-text-secondary">
+              {formatMs(totalQueuedMs)} total queued
+            </span>
+          </div>
+
+          {showHidden && snapshot.hidden.length > 0 && (
+            <ul className="flex flex-col gap-1.5 opacity-80">
+              {snapshot.hidden.map((t) => (
+                <li
+                  key={t.track_id}
+                  className="flex items-center justify-between p-2.5 rounded-md bg-bg-raised border border-line-subtle text-xs"
+                >
+                  <span className="truncate">
+                    {t.title} — {t.artist} ({t.net_score})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      sendCommand('command.vote', { track_id: t.track_id, value: 1 })
+                    }
+                    className="px-2.5 py-1 rounded-full border border-line-subtle font-mono hover:border-accent-now"
+                  >
+                    RESTORE (+1)
+                  </button>
+                </li>
+              ))}
+            </ul>
           )}
         </section>
       </main>
