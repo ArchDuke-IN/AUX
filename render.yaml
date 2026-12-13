@@ -50,6 +50,7 @@ services:
     name: aux-redis
     plan: starter
     maxmemoryPolicy: allkeys-lru
+    ipAllowList: []
 
 databases:
   - name: aux-postgres
