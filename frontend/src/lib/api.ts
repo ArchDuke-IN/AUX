@@ -4,12 +4,12 @@ const API_BASE = import.meta.env.VITE_API_BASE || '';
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
     credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
       ...(init?.headers || {}),
     },
-    ...init,
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
@@ -95,10 +95,19 @@ export const api = {
 };
 
 export function buildWsUrl(roomId: string, token?: string | null): string {
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const host = import.meta.env.VITE_WS_HOST || window.location.host;
   const qs = token ? `?token=${encodeURIComponent(token)}` : '';
-  return `${proto}//${host}/v1/rooms/${encodeURIComponent(roomId)}/ws${qs}`;
+  const wsHost = import.meta.env.VITE_WS_HOST;
+  if (wsHost) {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${wsHost}/v1/rooms/${encodeURIComponent(roomId)}/ws${qs}`;
+  }
+  if (API_BASE) {
+    const url = new URL(API_BASE);
+    const proto = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${url.host}/v1/rooms/${encodeURIComponent(roomId)}/ws${qs}`;
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}/v1/rooms/${encodeURIComponent(roomId)}/ws${qs}`;
 }
 
 export function getStreamUrl(source: string, providerTrackId: string): string {

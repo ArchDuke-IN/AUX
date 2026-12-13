@@ -49,9 +49,22 @@ class Settings(BaseSettings):
     command_log_retention_days: int = 90  # PRIV-01
     ip_retention_days: int = 7  # PRIV-01
 
-    # Observability
+    # Observability & Keep-Alive
     otel_exporter_otlp_endpoint: str = ""
     log_level: str = "INFO"
+    keepalive_enabled: bool = False
+    keepalive_interval_seconds: int = 180  # 3 minutes
+    keepalive_url: str = ""  # Defaults to {base_url}/healthz if empty
+
+    @property
+    def async_database_url(self) -> str:
+        """Normalize Render's postgres:// or postgresql:// to postgresql+asyncpg://."""
+        url = self.database_url
+        if url.startswith("postgres://"):
+            return "postgresql+asyncpg://" + url[len("postgres://") :]
+        if url.startswith("postgresql://") and "+asyncpg" not in url:
+            return "postgresql+asyncpg://" + url[len("postgresql://") :]
+        return url
 
 
 @lru_cache(maxsize=1)

@@ -4,6 +4,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 import logging
 
+import httpx
 from sqlalchemy import select
 
 from app.domain.room_engine import RoomEngine
@@ -26,6 +27,9 @@ class LifecycleJobRunner:
         command_log_retention_days: int = 90,
         ip_retention_days: int = 7,
         sweep_interval_seconds: float = 60.0,
+        keepalive_enabled: bool = False,
+        keepalive_interval_seconds: int = 180,
+        keepalive_urls: list[str] | None = None,
     ) -> None:
         self.repo = repo
         self.room_manager = room_manager
@@ -33,7 +37,11 @@ class LifecycleJobRunner:
         self.command_log_retention_days = command_log_retention_days
         self.ip_retention_days = ip_retention_days
         self.sweep_interval_seconds = sweep_interval_seconds
+        self.keepalive_enabled = keepalive_enabled
+        self.keepalive_interval_seconds = max(30, keepalive_interval_seconds)
+        self.keepalive_urls = [u for u in (keepalive_urls or []) if u]
         self._task: asyncio.Task | None = None
+        self._keepalive_task: asyncio.Task | None = None
         self._running = False
 
     def start(self) -> None:
@@ -41,15 +49,20 @@ class LifecycleJobRunner:
             return
         self._running = True
         self._task = asyncio.create_task(self._loop(), name="lifecycle-jobs")
+        if self.keepalive_enabled and self.keepalive_urls:
+            self._keepalive_task = asyncio.create_task(
+                self._keepalive_loop(), name="keepalive-ping"
+            )
 
     async def stop(self) -> None:
         self._running = False
-        if self._task and not self._task.done():
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
+        for t in (self._task, self._keepalive_task):
+            if t and not t.done():
+                t.cancel()
+                try:
+                    await t
+                except asyncio.CancelledError:
+                    pass
 
     async def run_once(self) -> dict[str, int]:
         expired_rooms = await self.expire_inactive_rooms()
@@ -109,5 +122,20 @@ class LifecycleJobRunner:
                 except Exception as exc:
                     logger.warning("Lifecycle job sweep error: %s", exc)
                 await asyncio.sleep(self.sweep_interval_seconds)
+        except asyncio.CancelledError:
+            pass
+
+    async def _keepalive_loop(self) -> None:
+        """Ping health/site URLs every 3 minutes to keep Render/Vercel warm."""
+        try:
+            while self._running:
+                await asyncio.sleep(self.keepalive_interval_seconds)
+                async with httpx.AsyncClient(timeout=10.0) as client:
+                    for url in self.keepalive_urls:
+                        try:
+                            resp = await client.get(url)
+                            logger.info("Keepalive ping %s -> %s", url, resp.status_code)
+                        except Exception as exc:
+                            logger.warning("Keepalive ping failed for %s: %s", url, exc)
         except asyncio.CancelledError:
             pass

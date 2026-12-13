@@ -4,16 +4,20 @@ services:
     name: aux-api
     runtime: docker
     plan: starter
-    healthCheckPath: /readyz
+    healthCheckPath: /healthz
     envVars:
       - key: APP_ENV
         value: production
       - key: COOKIE_SECURE
         value: "true"
       - key: COOKIE_SAMESITE
-        value: lax
+        value: none
       - key: MUSIC_PROVIDER
-        value: audius
+        value: ytdlp
+      - key: KEEPALIVE_ENABLED
+        value: "true"
+      - key: KEEPALIVE_INTERVAL_SECONDS
+        value: "180"
       - key: DATABASE_URL
         fromDatabase:
           name: aux-postgres

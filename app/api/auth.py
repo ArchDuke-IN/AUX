@@ -26,14 +26,30 @@ router = APIRouter(prefix="/v1", tags=["auth"])
 
 def _set_host_cookie(response: Response, token: str, settings: Settings) -> None:
     """SEC-09: HttpOnly, Secure, SameSite cookie for hosts."""
+    is_prod = settings.app_env == "production"
+    samesite = settings.cookie_samesite.lower()
+    secure = True if (is_prod or samesite == "none") else settings.cookie_secure
     response.set_cookie(
         key="aux_session",
         value=token,
         httponly=True,
-        secure=settings.cookie_secure,
-        samesite=settings.cookie_samesite,
+        secure=secure,
+        samesite=samesite,
         max_age=86400,
         path="/",
+    )
+
+
+def _clear_host_cookie(response: Response, settings: Settings) -> None:
+    is_prod = settings.app_env == "production"
+    samesite = settings.cookie_samesite.lower()
+    secure = True if (is_prod or samesite == "none") else settings.cookie_secure
+    response.delete_cookie(
+        key="aux_session",
+        path="/",
+        httponly=True,
+        secure=secure,
+        samesite=samesite,
     )
 
 
@@ -142,6 +158,7 @@ async def logout(
     claims: TokenClaims = Depends(get_current_host_claims),
     coord: RedisCoordinator = Depends(get_coord),
     repo: RoomRepository = Depends(get_repo),
+    settings: Settings = Depends(get_settings_dep),
 ) -> dict:
     await coord.revoke_session(claims.session_id)
     await repo.record_revocation(
@@ -150,7 +167,7 @@ async def logout(
         reason="logout",
         expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
     )
-    response.delete_cookie("aux_session", path="/")
+    _clear_host_cookie(response, settings)
     return {"status": "logged_out"}
 
 
@@ -171,6 +188,7 @@ async def delete_me(
     user: UserModel = Depends(get_current_user),
     coord: RedisCoordinator = Depends(get_coord),
     repo: RoomRepository = Depends(get_repo),
+    settings: Settings = Depends(get_settings_dep),
 ) -> dict:
     """PRIV-02: Request account deletion (completes within 30 days)."""
     await repo.request_account_deletion(user.id)
@@ -181,5 +199,5 @@ async def delete_me(
         reason="account_deletion",
         expires_at=datetime.now(timezone.utc) + timedelta(hours=24),
     )
-    response.delete_cookie("aux_session", path="/")
+    _clear_host_cookie(response, settings)
     return {"status": "deletion_scheduled", "user_id": user.id}

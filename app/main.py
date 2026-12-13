@@ -49,6 +49,18 @@ def _build_search_adapter(settings: Settings) -> SearchAdapter:
     return StubSearchAdapter()
 
 
+def _validate_production_settings(cfg: Settings) -> None:
+    if cfg.app_env != "production":
+        return
+    if (
+        cfg.jwt_secret.startswith("dev-only-")
+        or len(cfg.jwt_secret.encode("utf-8")) < 32
+    ):
+        raise RuntimeError("Production requires a strong JWT_SECRET (>= 32 bytes)")
+    if cfg.admin_api_key.startswith("dev-admin-") or not cfg.admin_api_key:
+        raise RuntimeError("Production requires a non-default ADMIN_API_KEY")
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -57,12 +69,13 @@ def create_app(
     enable_lifecycle_jobs: bool = True,
 ) -> FastAPI:
     cfg = settings or get_settings()
+    _validate_production_settings(cfg)
     configure_logging(cfg.log_level)
     configure_telemetry()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        engine, session_factory = create_engine_and_sessionmaker(cfg.database_url)
+        engine, session_factory = create_engine_and_sessionmaker(cfg.async_database_url)
         repo = RoomRepository(session_factory)
 
         if redis_client_override is not None:
@@ -107,12 +120,23 @@ def create_app(
         app.state.room_manager = room_manager
         app.state.search_adapter = search_adapter
 
+        keepalive_targets = []
+        if cfg.keepalive_url:
+            keepalive_targets.append(cfg.keepalive_url)
+        elif cfg.base_url and not cfg.base_url.startswith("http://localhost"):
+            keepalive_targets.append(f"{cfg.base_url.rstrip('/')}/healthz")
+        if cfg.frontend_url and not cfg.frontend_url.startswith("http://localhost"):
+            keepalive_targets.append(cfg.frontend_url)
+
         jobs = LifecycleJobRunner(
             repo=repo,
             room_manager=room_manager,
             room_expiry_seconds=cfg.room_expiry_seconds,
             command_log_retention_days=cfg.command_log_retention_days,
             ip_retention_days=cfg.ip_retention_days,
+            keepalive_enabled=cfg.keepalive_enabled,
+            keepalive_interval_seconds=cfg.keepalive_interval_seconds,
+            keepalive_urls=keepalive_targets,
         )
         app.state.lifecycle_jobs = jobs
         if enable_lifecycle_jobs:
@@ -127,9 +151,13 @@ def create_app(
                 await redis_client.aclose()
             await engine.dispose()
 
+    is_prod = cfg.app_env == "production"
     app = FastAPI(
         title="AUX — Real-Time Shared Listening Room API",
         version="1.0.0",
+        docs_url=None if is_prod else "/docs",
+        redoc_url=None if is_prod else "/redoc",
+        openapi_url=None if is_prod else "/openapi.json",
         lifespan=lifespan,
     )
 
@@ -154,6 +182,7 @@ def create_app(
         response.headers["X-Correlation-ID"] = cid
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' https: data:; "
+            "media-src 'self' https:; object-src 'none'; base-uri 'none'; "
             "connect-src 'self' wss: https:; frame-ancestors 'none'"
         )
         response.headers["X-Content-Type-Options"] = "nosniff"
